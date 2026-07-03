@@ -41,8 +41,9 @@ export function translateNow(key: string, ...args: unknown[]): string {
     return active
   }
 
-  if (runtimeLocale !== DEFAULT_LOCALE) {
-    const fallback = renderTranslation(resolvePath(TRANSLATIONS[DEFAULT_LOCALE], key), args)
+  // 缺键回退固定走英文目录（类型契约保证其完整），与产品默认语言解耦。
+  if (runtimeLocale !== 'en') {
+    const fallback = renderTranslation(resolvePath(TRANSLATIONS.en, key), args)
 
     if (fallback !== null) {
       return fallback

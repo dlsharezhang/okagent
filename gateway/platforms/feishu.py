@@ -4967,6 +4967,7 @@ def _poll_registration(
     interval: int,
     expire_in: int,
     domain: str = "feishu",
+    cancel_event: Optional[threading.Event] = None,
 ) -> Optional[dict]:
     """Poll until the user scans the QR code, or timeout/denial.
 
@@ -4979,6 +4980,8 @@ def _poll_registration(
     poll_count = 0
 
     while time.monotonic() < deadline:
+        if cancel_event is not None and cancel_event.is_set():
+            return None  # 调用方已取消（如 onboarding 点取消），立即收工、不再傻等过期
         base_url = _accounts_base_url(current_domain)
         try:
             res = _post_registration(base_url, {
@@ -4987,7 +4990,11 @@ def _poll_registration(
                 "tp": "ob_app",
             })
         except (URLError, OSError, json.JSONDecodeError):
-            time.sleep(interval)
+            if cancel_event is not None:
+                if cancel_event.wait(interval):
+                    return None
+            else:
+                time.sleep(interval)
             continue
 
         poll_count += 1
@@ -5024,7 +5031,11 @@ def _poll_registration(
             return None
 
         # authorization_pending or unknown — keep polling
-        time.sleep(interval)
+        if cancel_event is not None:
+            if cancel_event.wait(interval):
+                return None
+        else:
+            time.sleep(interval)
 
     if poll_count > 0:
         print()

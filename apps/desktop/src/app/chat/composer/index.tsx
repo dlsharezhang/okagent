@@ -15,10 +15,19 @@ import {
 
 import { hermesDirectiveFormatter, type SlashChipKind } from '@/components/assistant-ui/directive-text'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useResizeObserver } from '@/hooks/use-resize-observer'
 import { useI18n } from '@/i18n'
 import { chatMessageText } from '@/lib/chat-messages'
+import { optimizePrompt } from '@/lib/kb'
 import { SLASH_COMMAND_RE } from '@/lib/chat-runtime'
 import { desktopSlashCommandTakesArgs } from '@/lib/desktop-slash-commands'
 import { DATA_IMAGE_URL_RE } from '@/lib/embedded-images'
@@ -77,6 +86,7 @@ import {
   type InlineRefInput,
   insertInlineRefsIntoEditor
 } from './inline-refs'
+import { KbChip } from './kb-chip'
 import { QueuePanel } from './queue-panel'
 import {
   composerPlainText,
@@ -195,6 +205,9 @@ export function ChatBar({
   const [tight, setTight] = useState(false)
   const [dragActive, setDragActive] = useState(false)
   const [queueEdit, setQueueEdit] = useState<QueueEditState | null>(null)
+  // 优化提问（#37）：optimizing=请求中；optimizeResult=优化后文本（非空即弹预览供采用/取消）。
+  const [optimizing, setOptimizing] = useState(false)
+  const [optimizeResult, setOptimizeResult] = useState<string | null>(null)
   const [focusRequestId, setFocusRequestId] = useState(0)
   const queueEditRef = useRef(queueEdit)
   queueEditRef.current = queueEdit
@@ -300,6 +313,40 @@ export function ChatBar({
     },
     [aui]
   )
+
+  // 优化提问（#37）：读当前输入 → LLM 优化 → 弹预览；采用则整体替换输入框文本（同
+  // appendExternalText 的 aui.setText + renderComposerContents 范式），用户再编辑/发送。
+  const handleOptimize = useCallback(async () => {
+    const text = draftRef.current.trim()
+    if (!text || optimizing) {
+      return
+    }
+    setOptimizing(true)
+    try {
+      const { optimized } = await optimizePrompt(text)
+      setOptimizeResult((optimized || '').trim() || text)
+    } catch {
+      setOptimizeResult(null)
+    } finally {
+      setOptimizing(false)
+    }
+  }, [optimizing])
+
+  const applyOptimized = useCallback(() => {
+    const text = optimizeResult
+    setOptimizeResult(null)
+    if (!text) {
+      return
+    }
+    draftRef.current = text
+    aui.composer().setText(text)
+    const editor = editorRef.current
+    if (editor) {
+      renderComposerContents(editor, text)
+      placeCaretEnd(editor)
+    }
+    setFocusRequestId(id => id + 1)
+  }, [optimizeResult, aui])
 
   useEffect(() => {
     if (!disabled) {
@@ -1582,6 +1629,8 @@ export function ChatBar({
       disabled={disabled}
       hasComposerPayload={hasComposerPayload}
       onDictate={dictate}
+      onOptimize={handleOptimize}
+      optimizing={optimizing}
       onSteer={steerDraft}
       state={state}
       voiceStatus={voiceStatus}
@@ -1780,7 +1829,10 @@ export function ChatBar({
                       : 'grid-cols-[auto_1fr_auto] items-center gap-(--composer-control-gap) [grid-template-areas:"menu_input_controls"]'
                   )}
                 >
-                  <div className="flex items-center [grid-area:menu]">{contextMenu}</div>
+                  <div className="flex items-center gap-0.5 [grid-area:menu]">
+                    {contextMenu}
+                    <KbChip />
+                  </div>
                   <div className="min-w-0 [grid-area:input]">{input}</div>
                   <div className="flex items-center justify-end [grid-area:controls]">{controls}</div>
                 </div>
@@ -1798,6 +1850,34 @@ export function ChatBar({
         open={urlOpen}
         value={urlValue}
       />
+      <Dialog
+        onOpenChange={open => {
+          if (!open) {
+            setOptimizeResult(null)
+          }
+        }}
+        open={optimizeResult !== null}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>优化后的提问</DialogTitle>
+            <DialogDescription>
+              AI 把你的问题问得更清楚。采用后会替换输入框内容，你仍可编辑或直接发送。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-60 overflow-y-auto whitespace-pre-wrap rounded-md border bg-muted/40 p-3 text-sm">
+            {optimizeResult}
+          </div>
+          <DialogFooter>
+            <Button onClick={() => setOptimizeResult(null)} type="button" variant="ghost">
+              取消
+            </Button>
+            <Button onClick={applyOptimized} type="button">
+              采用并替换
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   )
 }

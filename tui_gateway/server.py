@@ -36,6 +36,19 @@ from tui_gateway.transport import (
 logger = logging.getLogger(__name__)
 
 _hermes_home = get_hermes_home()
+
+# Ok Agent：子进程 HOME 隔离（隐私 + 杜绝 macOS TCC 权限框）。
+# agent 的 terminal/execute 子进程会跑 `bash -l` 登录 shell、source 用户真实
+# ~/.bash_profile（~/.zprofile 等），把 ~/Downloads/... 注入 PATH/PYTHONPATH；之后
+# 命令按 PATH 解析、或 python 按 PYTHONPATH 导入时 readdir 这些受 TCC 保护的目录，
+# 就弹「Ok Agent 想访问下载文件夹」系统框（与 deep-research/search 工具无关）。
+# 建好 {HERMES_HOME}/home/ 即激活 hermes_constants.get_subprocess_home()：子进程 HOME
+# 指向该沙箱，登录 shell 改读空的沙箱 profile，再不碰用户私人目录。幂等、可防误删。
+try:
+    os.makedirs(os.path.join(str(_hermes_home), "home"), exist_ok=True)
+except OSError:
+    pass
+
 load_hermes_dotenv(
     hermes_home=_hermes_home, project_env=Path(__file__).parent.parent / ".env"
 )
@@ -174,15 +187,53 @@ _DETAIL_MODES = frozenset({"hidden", "collapsed", "expanded"})
 # response writes are safe.
 _LONG_HANDLERS = frozenset(
     {
+        "ask.complete",
+        "media.compose",
+        "media.image.edit",
+        "media.image.generate",
+        "media.notify",
+        "media.video.generate",
+        "notes.ai_capture",
+        "office.dashboard",
+        "office.excel",
+        "office.image_gen",
+        "office.image_matte",
+        "office.ocr",
+        "office.pdf_tool",
+        "office.polish",
+        "office.summarize",
+        "office.transcribe",
+        "paper.draft_section",
+        "paper.export",
+        "paper.naturalize",
+        "paper.outline",
         "browser.manage",
         "cli.exec",
+        "kb.add_document",
+        "kb.delete",
+        "kb.reindex",
+        "kb.reparse",
+        "kb.remove_document",
+        "kb.search",
         "plugins.manage",
+        "ppt.create",
+        "prompt.optimize",
+        "research.pdf",
         "session.branch",
         "session.compress",
         "session.resume",
         "shell.exec",
+        "skill.create",
+        "skill.run",
+        "skill.update",
+        "skillhub.amap_query",
+        "skillhub.disable",
+        "skillhub.enable",
+        "skillhub.feishu_query",
+        "skillhub.weread_query",
         "skills.manage",
         "slash.exec",
+        "task.run",
     }
 )
 
@@ -5035,6 +5086,10 @@ def _(rid, params: dict) -> dict:
     session, err = _sess_nowait(params, rid)
     if err:
         return err
+    # Ok Agent: per-turn knowledge-base selection from the composer chip.
+    # Stateless: the chip rides on every submit, so an absent key means
+    # "no knowledge base for this turn".
+    session["kb_selected"] = str(params.get("knowledge_base") or "").strip()
     # Re-bind to the current client transport for this request. This keeps
     # streaming events on the active websocket even if an earlier disconnect
     # or fallback moved the session transport to stdio.
@@ -5352,6 +5407,45 @@ def _run_prompt_submit(rid, sid: str, session: dict, text: Any) -> None:
                     return
                 prompt = ctx.message
 
+            # Ok Agent: knowledge-base augmentation. When the composer has a
+            # KB selected, retrieve top-k chunks for the user's question and
+            # prepend them. The augmented prompt is API-only: persisted history
+            # (and thus the auto-derived session title) keeps the user's
+            # original text via persist_user_message. Retrieval failure
+            # degrades to a plain turn.
+            kb_name = str(session.get("kb_selected") or "").strip()
+            kb_persist_original = None
+            if kb_name and isinstance(prompt, str) and prompt.strip():
+                try:
+                    from tui_gateway.kb import build_kb_context, build_kb_miss_context
+
+                    kb_original = prompt
+                    kb_context = build_kb_context(kb_name, text if isinstance(text, str) else prompt)
+                    # 问题之后再放一行收口提醒：实测仅靠前置规则压不住
+                    # 同会话历史里模型自己的旧计算过程，最近位置约束力最强。
+                    kb_tail = (
+                        "\n（提醒：回答第一行必须是“依据文档：<上方清单内的文档名>”，"
+                        "无法依据清单内文档作答时第一行写“依据文档：无”并回答"
+                        "“知识库中当前没有该信息（资料可能已变更）”；历史对话中的"
+                        "相关数字若来源文档不在清单中，一律失效。）"
+                    )
+                    if kb_context:
+                        route = "fulltext" if "全部文档内容" in kb_context[:80] else "retrieval"
+                        prompt = f"{kb_context}\n用户问题：{prompt}{kb_tail}"
+                    else:
+                        route = "miss"
+                        prompt = f"{build_kb_miss_context(kb_name)}\n用户问题：{prompt}{kb_tail}"
+                    kb_persist_original = kb_original
+                    # 取证日志：选库问答必留一行，排查"注入没生效"时的直接证据。
+                    logger.info(
+                        "kb augmentation kb=%r route=%s ctx_chars=%d sid=%s",
+                        kb_name, route, len(prompt), sid,
+                    )
+                except Exception as kb_exc:
+                    logger.warning(
+                        "kb augmentation failed kb=%r sid=%s: %s", kb_name, sid, kb_exc
+                    )
+
             # Decide image routing per-turn based on active provider/model.
             # "native" → pass pixels to the main model as OpenAI-style content
             # parts (adapters translate for Anthropic/Gemini/Bedrock/etc.).
@@ -5422,8 +5516,11 @@ def _run_prompt_submit(rid, sid: str, session: dict, text: Any) -> None:
                 "stream_callback": _stream,
             }
             try:
-                if "task_id" in inspect.signature(agent.run_conversation).parameters:
+                _run_params = inspect.signature(agent.run_conversation).parameters
+                if "task_id" in _run_params:
                     run_kwargs["task_id"] = session["session_key"]
+                if kb_persist_original is not None and "persist_user_message" in _run_params:
+                    run_kwargs["persist_user_message"] = kb_persist_original
             except (TypeError, ValueError):
                 pass
             result = agent.run_conversation(run_message, **run_kwargs)
@@ -9811,3 +9908,33 @@ def _(rid, params: dict) -> dict:
         return _err(rid, 5002, "command timed out (30s)")
     except Exception as e:
         return _err(rid, 5003, str(e))
+
+
+# ── Ok Agent: knowledge-base RPC methods (kb.*) ─────────────────────────────
+# Imported last so the @method decorator registry above is fully defined.
+from tui_gateway import kb_methods  # noqa: E402,F401  (registers kb.* methods)
+
+# ── Ok Agent: learning-course RPC methods (learning.*) ──────────────────────
+# Drives the desktop「我的课程」page from domain-tutor 学习档案.
+from tui_gateway import learning_methods  # noqa: E402,F401  (registers learning.* methods)
+
+# ── Ok Agent: research RPC methods (research.*) ─────────────────────────────
+# Drives the desktop「研究」page from deep-research 研究制品（每主题多份历次报告）.
+from tui_gateway import research_methods  # noqa: E402,F401  (registers research.* methods)
+
+# ── Ok Agent: quick-ask RPC method (ask.*) ──────────────────────────────────
+# Bare call_llm for the「问AI」panel — no SOUL/skills/tools/history.
+from tui_gateway import ask_methods  # noqa: E402,F401  (registers ask.* methods)
+
+# ── Ok Agent: multimedia creation RPC methods (media.*) ─────────────────────
+# 图/视频创作工作台（任务=可迭代画布）；直连 image/video provider 注册表落盘。
+from tui_gateway import media_methods  # noqa: E402,F401  (registers media.* methods)
+
+# ── Ok Agent: 工具模块 · PPT 自动制作 RPC (ppt.*) ────────────────────────────
+# 一句话/大纲 → LLM 生成 Deck IR → python-pptx 确定性渲染 → .pptx。
+from tui_gateway import ppt_methods  # noqa: E402,F401  (registers ppt.* methods)
+from tui_gateway import office_tools  # noqa: E402,F401  (registers office.* methods)
+from tui_gateway import task_methods  # noqa: E402,F401  (registers task.* 办公任务编排)
+from tui_gateway import skill_methods  # noqa: E402,F401  (registers skill.* 用户自建技能)
+from tui_gateway import skillhub_methods  # noqa: E402,F401  (registers skillhub.* 技能广场)
+from tui_gateway import paper_methods  # noqa: E402,F401  (registers paper.* 论文写作)

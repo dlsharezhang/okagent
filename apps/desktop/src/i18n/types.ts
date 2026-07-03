@@ -603,7 +603,227 @@ export interface Translations {
     actions: (count: string) => string
   }
 
+  courses: {
+    searchPlaceholder: string
+    loading: string
+    emptyTitle: string
+    emptyHint: string
+    refresh: string
+    refreshing: string
+    continueLearning: string
+    viewChat: string
+    noSession: string
+    delete: string
+    deleteConfirmTitle: (title: string) => string
+    deleteConfirmDesc: string
+    deleted: string
+    mastery: (m: string) => string
+    loadFailed: string
+  }
+
+  ask: {
+    title: string
+    placeholder: string
+    hint: string
+    send: string
+    newChat: string
+    close: string
+    empty: string
+    thinking: string
+    failed: string
+  }
+  selectionToolbar: {
+    copy: string
+    ask: string
+    copied: string
+  }
+  research: {
+    searchPlaceholder: string
+    loading: string
+    emptyTitle: string
+    emptyHint: string
+    refresh: string
+    refreshing: string
+    reportCount: (n: number) => string
+    continueResearch: string
+    viewReports: string
+    delete: string
+    deleteConfirmTitle: (title: string) => string
+    deleteConfirmDesc: string
+    deleted: string
+    loadFailed: string
+    reportsTitle: (title: string) => string
+    reportsHint: string
+    reportsLoading: string
+    reportsEmpty: string
+    backToList: string
+    reportLoadFailed: string
+    reportRendering: string
+  }
+
+  knowledge: {
+    docPreview: string
+    docPreviewTitle: (name: string) => string
+    docPreviewHint: string
+    docPreviewLoading: string
+    docPreviewEmpty: string
+    docPreviewFailed: string
+    reparse: string
+    reparsing: string
+    reparsed: string
+    reparseDone: (reparsed: number, chunks: number) => string
+    reparsePartial: (ok: number, fail: number) => string
+    reparseFailed: string
+    reparseConfirmTitle: (name: string) => string
+    reparseConfirmDesc: string
+    detailChapter: string
+    analysisTitle: string
+    analysisSubtitle: string
+    statBm25: string
+    statVector: string
+    statRrf: string
+    statSelected: string
+    statTime: string
+    unitItems: (n: number) => string
+    tabExplain: string
+    tabDebug: string
+    flowTitle: string
+    flowStepQuestion: string
+    flowStepBm25: string
+    flowStepVector: string
+    flowStepRrf: string
+    flowStepTopk: string
+    flowStepModel: string
+    hitsTitle: string
+    sortByScore: string
+    selectedBadge: string
+    detailTitle: string
+    detailSource: string
+    detailHitWay: string
+    detailContext: string
+    detailSent: string
+    docType: string
+    docSize: string
+    docUpdated: string
+    semanticSimilarity: string
+    contextPreviewTitle: string
+    contextSummary: (seg: number, tok: number) => string
+    tokensApprox: (n: number) => string
+    expandView: string
+    collapseView: string
+    routeFulltextWarn: string
+    routeRetrievalNote: string
+    noSelection: string
+    tabGraph: string
+    tabList: string
+    pipeline: string
+    scoreCombined: string
+    colSource: string
+    graphHint: string
+    retrievalSummary: (chunks: number, docs: number) => string
+    retrievalGraph: string
+    retrievalGraphFor: (name: string) => string
+    retrievalDesc: string
+    retrievalPlaceholder: string
+    retrievalRun: string
+    retrievalRunning: string
+    retrievalIdle: string
+    retrievalEmpty: string
+    retrievalFailed: string
+    retrievalNote: string
+    nodeQuestion: string
+    nodeModel: string
+    colChunks: string
+    colDocs: string
+    signalBoth: string
+    signalLexical: string
+    signalVector: string
+    loadListFailed: string
+    loadDocsFailed: (name: string) => string
+    created: string
+    createFailed: string
+    saveFailed: string
+    imported: string
+    importedCount: (count: number) => string
+    importFailed: string
+    importAllFailed: string
+    importPartial: (ok: number, fail: number) => string
+    importProgress: (cur: number, total: number, name: string) => string
+    reindex2: string
+    reindexing: string
+    reindexed: string
+    reindexFailed: string
+    docDeleted: string
+    docDeleteFailed: string
+    kbDeleted: string
+    searchPlaceholder: string
+    newKb: string
+    loading: string
+    emptyTitle: string
+    emptyHint: string
+    stats: (docs: number, chunks: number) => string
+    unindexed: string
+    importDoc: string
+    importDocTo: (name: string) => string
+    importFilterName: string
+    editDesc: string
+    editTitle: (name: string) => string
+    deleteKb: string
+    docsLoading: string
+    docsEmpty: string
+    deleteDoc: string
+    refresh: string
+    refreshing: string
+    createIntro: string
+    namePlaceholder: string
+    descOptionalPlaceholder: string
+    descPlaceholder: string
+    createAction: string
+    deleteDialogTitle: string
+    deleteDialogDescription: (name: string) => string
+    docNote: string
+    docNoteAdd: string
+    docNoteEdit: string
+    docNoteTitle: (name: string) => string
+    docNotePlaceholder: string
+    docNoteHint: string
+    docNoteSaved: string
+    docNoteSaveFailed: string
+    chip: {
+      select: string
+      title: (name: string) => string
+      docs: (count: number) => string
+      none: string
+      loadingItem: string
+      empty: string
+    }
+  }
   messaging: {
+    weixinOnboarding: {
+      title: string
+      intro: string
+      startButton: string
+      fetchingQr: string
+      qrAlt: string
+      scanHint: string
+      scannedHint: string
+      cancelButton: string
+      successTitle: string
+      failedTitle: string
+      confirmedHint: string
+    }
+    feishuOnboarding: {
+      title: string
+      intro: string
+      startButton: string
+      fetchingQr: string
+      qrAlt: string
+      scanHint: string
+      cancelButton: string
+      successTitle: string
+      failedTitle: string
+      confirmedHint: string
+    }
     search: string
     loading: string
     loadFailed: string
@@ -1156,6 +1376,8 @@ export interface Translations {
       openCommandCenter: string
       showTerminal: string
       hideTerminal: string
+      showAskAi: string
+      hideAskAi: string
       gateway: string
       gatewayReady: string
       gatewayNeedsSetup: string

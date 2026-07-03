@@ -53,6 +53,7 @@ import { droppedFileInlineRefs, type SessionDragPayload, sessionInlineRef } from
 import type { ChatBarState } from './composer/types'
 import { type DroppedFile, partitionDroppedFiles } from './hooks/use-composer-actions'
 import { useFileDropZone } from './hooks/use-file-drop-zone'
+import { ChatSelectionToolbar } from './selection-toolbar'
 import { SessionActionsMenu } from './sidebar/session-actions-menu'
 import { lastVisibleMessageIsUser, threadLoadingState } from './thread-loading'
 
@@ -210,6 +211,18 @@ export function ChatView({
   const showChatBar = !loadingSession
   const threadKey = selectedSessionId || activeSessionId || (isRoutedSessionView ? location.pathname : 'new')
 
+  // #48: Remount the message-rendering subtree whenever the *displayed*
+  // conversation changes, so React can't reuse a message-part component (which
+  // caches its part index) across two different conversations. Without this,
+  // switching to a history session whose message at the same slot has fewer
+  // parts makes a reused component look up a stale index and assistant-ui's
+  // tapClientLookup throws "Index N out of bounds (length: M)", crashing the
+  // whole view. The live session collapses to a stable 'live' key so the
+  // new-chat → first-message promotion (activeSessionId null → real id) does
+  // NOT remount mid-stream; routed/history views key on their own identity so
+  // switching between them (incl. course「继续学习」) remounts cleanly.
+  const messageTreeKey = selectedSessionId || (isRoutedSessionView ? location.pathname : 'live')
+
   const modelOptionsQuery = useQuery<ModelOptionsResponse>({
     queryKey: ['model-options', activeSessionId || 'global'],
     queryFn: () => {
@@ -359,6 +372,7 @@ export function ChatView({
             cwd={currentCwd}
             gateway={gateway}
             intro={showIntro ? { personality: introPersonality, seed: introSeed } : undefined}
+            key={messageTreeKey}
             loading={threadLoading}
             onBranchInNewChat={onBranchInNewChat}
             onCancel={onCancel}
@@ -396,6 +410,7 @@ export function ChatView({
         </AssistantRuntimeProvider>
         <ChatDropOverlay kind={dragKind} />
         <ChatSwapOverlay profile={gatewaySwapTarget} />
+        <ChatSelectionToolbar />
       </div>
     </div>
   )

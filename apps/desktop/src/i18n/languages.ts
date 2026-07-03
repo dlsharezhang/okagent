@@ -1,6 +1,7 @@
 import type { Locale } from './types'
 
-export const DEFAULT_LOCALE: Locale = 'en'
+// Ok Agent: 产品默认中文（与后端 display.language 默认 zh 保持一致）。
+export const DEFAULT_LOCALE: Locale = 'zh'
 
 export const LOCALE_OPTIONS = [
   {

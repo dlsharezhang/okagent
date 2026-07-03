@@ -235,9 +235,15 @@ def build_turn_context(
 
     active_system_prompt = agent._cached_system_prompt
 
-    # Crash-resilience: persist the inbound user turn as soon as the session row exists.
+    # Crash-resilience: persist the inbound user turn as soon as the session row
+    # exists. Must use the preflight variant: the regular persist applies the
+    # persist-user-message override in place, which would strip API-only
+    # synthetic content (KB augmentation, voice prefixes) before the API call.
     try:
-        agent._persist_session(messages, conversation_history)
+        _preflight_persist = getattr(agent, "_persist_session_preflight", None)
+        if _preflight_persist is None:
+            _preflight_persist = agent._persist_session
+        _preflight_persist(messages, conversation_history)
     except Exception:
         logger.warning(
             "Early turn-start session persistence failed for session=%s",

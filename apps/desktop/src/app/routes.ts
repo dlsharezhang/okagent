@@ -3,6 +3,11 @@ export const NEW_CHAT_ROUTE = '/'
 export const SETTINGS_ROUTE = '/settings'
 export const COMMAND_CENTER_ROUTE = '/command-center'
 export const SKILLS_ROUTE = '/skills'
+export const KNOWLEDGE_ROUTE = '/knowledge'
+export const COURSES_ROUTE = '/courses'
+export const RESEARCH_ROUTE = '/research'
+export const MEDIA_ROUTE = '/media'
+export const TOOLS_ROUTE = '/tools'
 export const MESSAGING_ROUTE = '/messaging'
 export const ARTIFACTS_ROUTE = '/artifacts'
 export const CRON_ROUTE = '/cron'
@@ -14,22 +19,32 @@ export type AppView =
   | 'artifacts'
   | 'chat'
   | 'command-center'
+  | 'courses'
   | 'cron'
+  | 'knowledge'
+  | 'media'
   | 'messaging'
   | 'profiles'
+  | 'research'
   | 'settings'
   | 'skills'
+  | 'tools'
 
 export type AppRouteId =
   | 'agents'
   | 'artifacts'
   | 'command-center'
+  | 'courses'
   | 'cron'
+  | 'knowledge'
+  | 'media'
   | 'messaging'
   | 'new'
   | 'profiles'
+  | 'research'
   | 'settings'
   | 'skills'
+  | 'tools'
 
 export interface AppRoute {
   id: AppRouteId
@@ -42,6 +57,11 @@ export const APP_ROUTES = [
   { id: 'settings', path: SETTINGS_ROUTE, view: 'settings' },
   { id: 'command-center', path: COMMAND_CENTER_ROUTE, view: 'command-center' },
   { id: 'skills', path: SKILLS_ROUTE, view: 'skills' },
+  { id: 'knowledge', path: KNOWLEDGE_ROUTE, view: 'knowledge' },
+  { id: 'courses', path: COURSES_ROUTE, view: 'courses' },
+  { id: 'research', path: RESEARCH_ROUTE, view: 'research' },
+  { id: 'media', path: MEDIA_ROUTE, view: 'media' },
+  { id: 'tools', path: TOOLS_ROUTE, view: 'tools' },
   { id: 'messaging', path: MESSAGING_ROUTE, view: 'messaging' },
   { id: 'artifacts', path: ARTIFACTS_ROUTE, view: 'artifacts' },
   { id: 'cron', path: CRON_ROUTE, view: 'cron' },

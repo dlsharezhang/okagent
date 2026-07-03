@@ -189,6 +189,20 @@ async function resolveInstallScript({ installStamp, sourceRepoRoot, hermesHome, 
     return { path: localScript, source: 'local', kind: installScriptKind() }
   }
 
+  // 1.5 Ok Agent: 打包版内置安装脚本（与源码 bundle 同批进 Resources）。
+  //     我们的 pinned commit 不在上游 GitHub 上，下载路径必然 404；
+  //     内置脚本保证安装流程与源码版本严格一致。
+  const bundledScript = process.env.OKAGENT_BUNDLED_INSTALL_SCRIPT
+  if (bundledScript) {
+    try {
+      fs.accessSync(bundledScript, fs.constants.R_OK)
+      emit({ type: 'log', line: `[bootstrap] using bundled installer at ${bundledScript}` })
+      return { path: bundledScript, source: 'bundled', kind: installScriptKind() }
+    } catch {
+      emit({ type: 'log', line: `[bootstrap] bundled installer missing at ${bundledScript}; falling through` })
+    }
+  }
+
   // 2. Packaged path: download from GitHub at the pinned commit (1B's stamp).
   if (!installStamp || !installStamp.commit || !STAMP_COMMIT_RE.test(installStamp.commit)) {
     throw new Error(

@@ -25,7 +25,9 @@ import { CREDENTIAL_CONTROL_CLASS } from '../settings/credential-key-ui'
 import { ListRow } from '../settings/primitives'
 import type { SetStatusbarItemGroup } from '../shell/statusbar-controls'
 
+import { FeishuOnboardingCard } from './feishu-onboarding'
 import { PlatformAvatar } from './platform-icon'
+import { WeixinOnboardingCard } from './weixin-onboarding'
 
 interface MessagingViewProps extends React.ComponentProps<'section'> {
   setStatusbarItemGroup?: SetStatusbarItemGroup
@@ -292,6 +294,7 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
                     }
                   }))
                 }
+                onRefresh={() => void refreshPlatforms(true)}
                 onSave={() => void handleSave(selected)}
                 onToggle={enabled => void handleToggle(selected, enabled)}
                 platform={selected}
@@ -338,6 +341,7 @@ function PlatformDetail({
   edits,
   onClear,
   onEdit,
+  onRefresh,
   onSave,
   onToggle,
   platform,
@@ -346,6 +350,7 @@ function PlatformDetail({
   edits: Record<string, string>
   onClear: (key: string) => void
   onEdit: (key: string, value: string) => void
+  onRefresh: () => void
   onSave: () => void
   onToggle: (enabled: boolean) => void
   platform: MessagingPlatformInfo
@@ -391,20 +396,30 @@ function PlatformDetail({
             </div>
           )}
 
-          <section>
-            <SectionTitle>{m.getCredentials}</SectionTitle>
-            <p className="mt-1 text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-tertiary)">
-              {introCopy(platform, m)}
-            </p>
-            <div className="mt-3">
-              <Button asChild size="sm" variant="textStrong">
-                <a href={platform.docs_url} rel="noreferrer" target="_blank">
-                  {m.openSetupGuide}
-                  <ExternalLink className="size-3.5" />
-                </a>
-              </Button>
-            </div>
-          </section>
+          {platform.qr_onboarding ? (
+            <section>
+              {platform.id === 'feishu' ? (
+                <FeishuOnboardingCard onConfigured={onRefresh} />
+              ) : (
+                <WeixinOnboardingCard onConfigured={onRefresh} />
+              )}
+            </section>
+          ) : (
+            <section>
+              <SectionTitle>{m.getCredentials}</SectionTitle>
+              <p className="mt-1 text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-tertiary)">
+                {introCopy(platform, m)}
+              </p>
+              <div className="mt-3">
+                <Button asChild size="sm" variant="textStrong">
+                  <a href={platform.docs_url} rel="noreferrer" target="_blank">
+                    {m.openSetupGuide}
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                </Button>
+              </div>
+            </section>
+          )}
 
           <section>
             <SectionTitle>{m.required}</SectionTitle>

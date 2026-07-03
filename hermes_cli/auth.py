@@ -1619,10 +1619,13 @@ def resolve_provider(
     except ImportError:
         pass  # boto3 not installed — skip Bedrock auto-detection
 
+    from hermes_constants import get_hermes_home
+
     raise AuthError(
-        "No inference provider configured. Run 'hermes model' to choose a "
-        "provider and model, or set an API key (OPENROUTER_API_KEY, "
-        "OPENAI_API_KEY, etc.) in ~/.hermes/.env.",
+        "尚未配置模型服务。请在 Ok Agent 桌面端「设置 → 模型」中选择服务商并"
+        "完成登录或填写 API 密钥；也可以在 "
+        f"{get_hermes_home() / '.env'} 中设置 OPENROUTER_API_KEY / "
+        "OPENAI_API_KEY 等密钥，或在终端运行 'hermes model'。",
         code="no_provider_configured",
     )
 

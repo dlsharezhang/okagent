@@ -90,7 +90,17 @@ import {
   sessionPinId
 } from '@/store/session'
 
-import { type AppView, ARTIFACTS_ROUTE, MESSAGING_ROUTE, SKILLS_ROUTE } from '../../routes'
+import {
+  type AppView,
+  ARTIFACTS_ROUTE,
+  COURSES_ROUTE,
+  KNOWLEDGE_ROUTE,
+  MEDIA_ROUTE,
+  MESSAGING_ROUTE,
+  RESEARCH_ROUTE,
+  SKILLS_ROUTE,
+  TOOLS_ROUTE
+} from '../../routes'
 import { SidebarPanelLabel } from '../../shell/sidebar-label'
 import type { SidebarNavItem } from '../../types'
 
@@ -127,6 +137,11 @@ const SIDEBAR_NAV: SidebarNavItem[] = [
     icon: props => <Codicon name="symbol-misc" {...props} />,
     route: SKILLS_ROUTE
   },
+  { id: 'knowledge', label: '', icon: props => <Codicon name="library" {...props} />, route: KNOWLEDGE_ROUTE },
+  { id: 'courses', label: '', icon: props => <Codicon name="mortar-board" {...props} />, route: COURSES_ROUTE },
+  { id: 'research', label: '', icon: props => <Codicon name="search" {...props} />, route: RESEARCH_ROUTE },
+  { id: 'media', label: '', icon: props => <Codicon name="device-camera-video" {...props} />, route: MEDIA_ROUTE },
+  { id: 'tools', label: '', icon: props => <Codicon name="tools" {...props} />, route: TOOLS_ROUTE },
   { id: 'messaging', label: '', icon: props => <Codicon name="comment" {...props} />, route: MESSAGING_ROUTE },
   { id: 'artifacts', label: '', icon: props => <Codicon name="files" {...props} />, route: ARTIFACTS_ROUTE }
 ]

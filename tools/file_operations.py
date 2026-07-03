@@ -47,6 +47,12 @@ from agent.file_safety import (
 
 _HOME = str(Path.home())
 
+# macOS TCC（隐私）受保护目录。agent 把家目录当搜索根递归遍历时会扫到它们、触发系统
+# 权限框（deep-research 续研检查曾因 search 的 path 默认 cwd=家目录中招，SKILL.md 三处
+# 告诫无效）。search 命令无条件排除——rg/grep 的 glob 与 find 的 -path 都相对搜索根，故
+# "显式把 path 指向这些目录"时根内文件仍照搜，不破坏合法用途。
+_TCC_PROTECTED_DIRNAMES = ("Downloads", "Desktop", "Documents", "Pictures", "Movies", "Music", "Library")
+
 WRITE_DENIED_PATHS = build_write_denied_paths(_HOME)
 
 WRITE_DENIED_PREFIXES = build_write_denied_prefixes(_HOME)
@@ -1884,7 +1890,18 @@ class ShellFileOperations(FileOperations):
 
         # Expand ~ and other shell paths
         path = self._expand_path(path)
-        
+
+        # 兜底（#95 升级·根治）：拒绝以家目录为根遍历——rg/find 为找匹配会 readdir ~/Downloads
+        # 等 TCC 受保护目录、触发系统权限框（glob 排除只过滤结果、挡不住 readdir 本身），且极慢。
+        # agent 找档案应指定 ${HERMES_HOME}/… 子目录；误传家目录时收窄到 HERMES_HOME（档案就在那）。
+        try:
+            if os.path.realpath(os.path.expanduser(path or ".")) == os.path.realpath(_HOME):
+                _hh = os.environ.get("HERMES_HOME")
+                if _hh and os.path.isdir(_hh):
+                    path = _hh
+        except Exception:
+            pass
+
         # Validate that the path exists before searching
         check = self._exec(f"test -e {self._escape_shell_arg(path)} && echo exists || echo not_found")
         if "not_found" in check.stdout:
@@ -1924,6 +1941,19 @@ class ShellFileOperations(FileOperations):
             return self._search_content(pattern, path, file_glob, limit, offset, 
                                         output_mode, context)
     
+    def _tcc_exclude(self, tool: str) -> str:
+        """排除 macOS TCC 受保护目录的命令片段（防 agent 误把家目录当根遍历、弹系统权限框）。
+
+        tool ∈ {rg, find, grep}。glob/路径都相对搜索根，故显式搜这些目录时根内文件仍照搜。
+        """
+        if tool == "rg":
+            return " ".join(f"--glob {self._escape_shell_arg('!' + d + '/')}" for d in _TCC_PROTECTED_DIRNAMES)
+        if tool == "find":
+            return " ".join(f"-not -path {self._escape_shell_arg('*/' + d + '/*')}" for d in _TCC_PROTECTED_DIRNAMES)
+        if tool == "grep":
+            return " ".join(f"--exclude-dir={self._escape_shell_arg(d)}" for d in _TCC_PROTECTED_DIRNAMES)
+        return ""
+
     def _search_files(self, pattern: str, path: str, limit: int, offset: int) -> SearchResult:
         """Search for files by name pattern (glob-like)."""
         # Auto-prepend **/ for recursive search if not already present
@@ -1963,14 +1993,15 @@ class ShellFileOperations(FileOperations):
         if not has_hidden_path_ancestor:
             pagination_expr = f" | tail -n +{offset + 1} | head -n {limit}"
 
-        cmd = f"find {self._escape_shell_arg(path)}{hidden_filter_expr} -type f -name {self._escape_shell_arg(search_pattern)} " \
+        tcc_find = self._tcc_exclude("find")
+        cmd = f"find {self._escape_shell_arg(path)}{hidden_filter_expr} {tcc_find} -type f -name {self._escape_shell_arg(search_pattern)} " \
               f"-printf '%T@ %p\\n' 2>/dev/null | sort -rn{pagination_expr}"
 
         result = self._exec(cmd, timeout=60)
 
         if not result.stdout.strip():
             # Try without -printf (BSD find compatibility -- macOS)
-            cmd_simple = f"find {self._escape_shell_arg(path)}{hidden_filter_expr} -type f -name {self._escape_shell_arg(search_pattern)} " \
+            cmd_simple = f"find {self._escape_shell_arg(path)}{hidden_filter_expr} {tcc_find} -type f -name {self._escape_shell_arg(search_pattern)} " \
                         f"2>/dev/null | sort -rn{pagination_expr}"
             result = self._exec(cmd_simple, timeout=60)
 
@@ -2022,9 +2053,10 @@ class ShellFileOperations(FileOperations):
             glob_pattern = pattern
 
         fetch_limit = limit + offset
+        tcc = self._tcc_exclude("rg")
         # Try mtime-sorted first (rg 13+); fall back to unsorted if not supported.
         cmd_sorted = (
-            f"rg --files --sortr=modified -g {self._escape_shell_arg(glob_pattern)} "
+            f"rg --files --sortr=modified {tcc} -g {self._escape_shell_arg(glob_pattern)} "
             f"{self._escape_shell_arg(path)} 2>/dev/null "
             f"| head -n {fetch_limit}"
         )
@@ -2034,7 +2066,7 @@ class ShellFileOperations(FileOperations):
         if not all_files:
             # --sortr may have failed on older rg; retry without it.
             cmd_plain = (
-                f"rg --files -g {self._escape_shell_arg(glob_pattern)} "
+                f"rg --files {tcc} -g {self._escape_shell_arg(glob_pattern)} "
                 f"{self._escape_shell_arg(path)} 2>/dev/null "
                 f"| head -n {fetch_limit}"
             )
@@ -2070,7 +2102,9 @@ class ShellFileOperations(FileOperations):
                         limit: int, offset: int, output_mode: str, context: int) -> SearchResult:
         """Search using ripgrep."""
         cmd_parts = ["rg", "--line-number", "--no-heading", "--with-filename"]
-        
+        for _d in _TCC_PROTECTED_DIRNAMES:  # 跳过 macOS TCC 受保护目录，防误遍历家目录弹权限框
+            cmd_parts.extend(["--glob", self._escape_shell_arg(f"!{_d}/")])
+
         # Add context if requested
         if context > 0:
             cmd_parts.extend(["-C", str(context)])
@@ -2188,7 +2222,9 @@ class ShellFileOperations(FileOperations):
         # Exclude hidden directories (matching ripgrep's default behavior).
         # This prevents searching inside .hub/index-cache/, .git/, etc.
         cmd_parts.append("--exclude-dir='.*'")
-        
+        for _d in _TCC_PROTECTED_DIRNAMES:  # 跳过 macOS TCC 受保护目录，防误遍历家目录弹权限框
+            cmd_parts.append(f"--exclude-dir={self._escape_shell_arg(_d)}")
+
         # Add context if requested
         if context > 0:
             cmd_parts.extend(["-C", str(context)])

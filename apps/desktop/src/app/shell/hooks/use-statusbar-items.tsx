@@ -25,6 +25,9 @@ import { contextBarLabel, LiveDuration, usageContextLabel } from '@/lib/statusba
 import { cn } from '@/lib/utils'
 import { setGlobalYolo, setSessionYolo } from '@/lib/yolo-session'
 import { $desktopActionTasks } from '@/store/activity'
+import { $askAiTakeover, closeAskAi, openAskAi } from '@/store/ask-ai'
+import { $mediaJobs } from '@/store/media-jobs'
+import { $scriptRun } from '@/store/media-script'
 import { $previewServerRestartStatus } from '@/store/preview'
 import {
   $activeSessionId,
@@ -53,7 +56,7 @@ import {
 } from '@/store/updates'
 import type { StatusResponse } from '@/types/hermes'
 
-import { CRON_ROUTE } from '../../routes'
+import { CRON_ROUTE, MEDIA_ROUTE } from '../../routes'
 import type { StatusbarItem, StatusbarSelectModifiers } from '../statusbar-controls'
 
 interface StatusbarItemsOptions {
@@ -95,6 +98,7 @@ export function useStatusbarItems({
   const copy = t.shell.statusbar
   const activeSessionId = useStore($activeSessionId)
   const terminalTakeover = useStore($terminalTakeover)
+  const askAiTakeover = useStore($askAiTakeover)
   const yoloActive = useStore($yoloActive)
   const busy = useStore($busy)
   const currentFastMode = useStore($currentFastMode)
@@ -114,9 +118,22 @@ export function useStatusbarItems({
   const backendUpdateApply = useStore($backendUpdateApply)
   const desktopVersion = useStore($desktopVersion)
   const connection = useStore($connection)
+  const mediaJobs = useStore($mediaJobs)
+  const scriptRun = useStore($scriptRun)
 
   const contextUsage = useMemo(() => usageContextLabel(currentUsage), [currentUsage])
   const contextBar = useMemo(() => contextBarLabel(currentUsage), [currentUsage])
+  // 创作后台生成：进行中任务数（状态栏「生成中」指示项用，放在模型选择器左侧）
+  const mediaRunning = mediaJobs.filter(j => j.status === 'running').length
+
+  // 脚本创作流水线进度（状态栏一条，模型选择器左侧）
+  const scriptLabel = scriptRun
+    ? scriptRun.step === 'done'
+      ? '脚本完成'
+      : scriptRun.step === 'error'
+        ? '脚本失败'
+        : `脚本创作 ${scriptRun.currentShot}/${scriptRun.totalShots}`
+    : ''
 
   // Per-session approval bypass (same scope as the TUI's Shift+Tab). On a
   // new-chat draft (no runtime session yet) we arm locally; the session-create
@@ -417,6 +434,36 @@ export function useStatusbarItems({
         variant: 'action'
       },
       {
+        detail: mediaRunning > 1 ? String(mediaRunning) : undefined,
+        hidden: mediaRunning === 0,
+        icon: <Loader2 className="size-3 animate-spin" />,
+        id: 'media-jobs',
+        label: '生成中',
+        title: '创作正在后台生成…点击进入创作页',
+        to: MEDIA_ROUTE,
+        variant: 'action'
+      },
+      {
+        detail:
+          scriptRun && scriptRun.step !== 'done' && scriptRun.step !== 'error'
+            ? ({ compose: '合并', frame: '首帧图', ref: '取角色', video: '镜头视频' } as Record<string, string>)[scriptRun.step]
+            : undefined,
+        hidden: !scriptRun,
+        icon:
+          scriptRun?.step === 'error' ? (
+            <AlertCircle className="size-3" />
+          ) : scriptRun?.step === 'done' ? (
+            <Activity className="size-3" />
+          ) : (
+            <Loader2 className="size-3 animate-spin" />
+          ),
+        id: 'media-script',
+        label: scriptLabel,
+        title: '脚本创作进度 · 点击进创作页',
+        to: MEDIA_ROUTE,
+        variant: 'action'
+      },
+      {
         id: 'model-summary',
         label: (
           <span className="inline-flex min-w-0 items-center gap-0.5">
@@ -448,6 +495,16 @@ export function useStatusbarItems({
             })
       },
       {
+        className: `w-7 justify-center px-0${askAiTakeover ? ' bg-accent/55 text-foreground' : ''}`,
+        hidden: !chatOpen,
+        icon: <Sparkles className="size-3.5" />,
+        id: 'ask-ai',
+        // 状态栏直开 = 空白新会话（openAskAi('') 清空 seed + bump nonce 重挂载）；再点关闭。
+        onSelect: () => ($askAiTakeover.get() ? closeAskAi() : openAskAi('')),
+        title: askAiTakeover ? copy.hideAskAi : copy.showAskAi,
+        variant: 'action'
+      },
+      {
         className: `w-7 justify-center px-0${terminalTakeover ? ' bg-accent/55 text-foreground' : ''}`,
         hidden: !chatOpen,
         icon: <Terminal className="size-3.5" />,
@@ -460,6 +517,7 @@ export function useStatusbarItems({
       ...(backendVersionItem ? [backendVersionItem] : [])
     ],
     [
+      askAiTakeover,
       busy,
       chatOpen,
       contextBar,
@@ -469,7 +527,10 @@ export function useStatusbarItems({
       currentModel,
       currentProvider,
       currentReasoningEffort,
+      mediaRunning,
       modelMenuContent,
+      scriptLabel,
+      scriptRun,
       sessionStartedAt,
       showYoloToggle,
       terminalTakeover,

@@ -1458,6 +1458,35 @@ class AIAgent:
             tool_call_id=tool_call_id,
         )
 
+    def _persistence_view(self, messages: List[Dict]) -> List[Dict]:
+        """Copy of *messages* with the persist-user-message override applied.
+
+        Unlike ``_apply_persist_user_message_override`` this leaves the live
+        list untouched — required for the turn-start crash-resilience persist,
+        which runs *before* the first API call: mutating in place there wipes
+        the API-only synthetic user message (e.g. Ok Agent KB augmentation)
+        before the model ever sees it.
+        """
+        idx = getattr(self, "_persist_user_message_idx", None)
+        override = getattr(self, "_persist_user_message_override", None)
+        if override is None or idx is None or not (0 <= idx < len(messages)):
+            return messages
+        msg = messages[idx]
+        if not (isinstance(msg, dict) and msg.get("role") == "user"):
+            return messages
+        view = list(messages)
+        view[idx] = {**msg, "content": override}
+        return view
+
+    def _persist_session_preflight(self, messages: List[Dict], conversation_history: List[Dict] = None):
+        """Turn-start persist: identical to ``_persist_session`` but never
+        mutates *messages* — the model has not consumed the current user
+        message yet, so the API-only variant must survive this call."""
+        view = self._persistence_view(messages)
+        self._session_messages = view
+        self._save_session_log(view)
+        self._flush_messages_to_session_db(view, conversation_history)
+
     def _apply_persist_user_message_override(self, messages: List[Dict]) -> None:
         """Rewrite the current-turn user message before persistence/return.
 

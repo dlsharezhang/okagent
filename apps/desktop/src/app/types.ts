@@ -108,7 +108,18 @@ export type CommandDispatchResponse =
   | SkillCommandDispatchResponse
   | SendCommandDispatchResponse
 
-export type SidebarNavId = 'artifacts' | 'command-center' | 'messaging' | 'new-session' | 'settings' | 'skills'
+export type SidebarNavId =
+  | 'artifacts'
+  | 'command-center'
+  | 'courses'
+  | 'knowledge'
+  | 'media'
+  | 'messaging'
+  | 'new-session'
+  | 'research'
+  | 'settings'
+  | 'skills'
+  | 'tools'
 
 export interface SidebarNavItem {
   id: SidebarNavId

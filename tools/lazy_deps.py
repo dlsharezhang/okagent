@@ -92,6 +92,12 @@ LAZY_DEPS: dict[str, tuple[str, ...]] = {
     "search.firecrawl": ("firecrawl-py==4.17.0",),
     "search.parallel": ("parallel-web==0.6.0",),
 
+    # ─── 知识库 OCR（图片型 PDF 内容提取，#25）─────────────────────────────
+    # 平台分流：macOS → Vision(ocrmac，极轻)；其他 → RapidOCR(onnx，跨平台 ~90MB)。
+    # 首次摄入图片型 PDF 才装，不进基础包。bump 时同步 pyproject 的 okagent-kb-ocr* extra。
+    "kb.ocr_mac": ("ocrmac==1.0.1",),
+    "kb.ocr": ("rapidocr-onnxruntime==1.4.4",),
+
     # ─── TTS providers ─────────────────────────────────────────────────────
     # Pinned to exact versions to match pyproject.toml's no-ranges policy
     # (see comment at top of [project.dependencies]). When bumping, update

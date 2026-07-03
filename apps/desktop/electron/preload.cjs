@@ -40,7 +40,10 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   stopPreviewFileWatch: id => ipcRenderer.invoke('hermes:stopPreviewFileWatch', id),
   setTitleBarTheme: payload => ipcRenderer.send('hermes:titlebar-theme', payload),
   setPreviewShortcutActive: active => ipcRenderer.send('hermes:previewShortcutActive', Boolean(active)),
+  startDragFile: path => ipcRenderer.send('hermes:startDrag', String(path || '')),
   openExternal: url => ipcRenderer.invoke('hermes:openExternal', url),
+  revealPath: targetPath => ipcRenderer.invoke('hermes:revealPath', targetPath),
+  openPath: targetPath => ipcRenderer.invoke('hermes:openPath', targetPath),
   fetchLinkTitle: url => ipcRenderer.invoke('hermes:fetchLinkTitle', url),
   sanitizeWorkspaceCwd: cwd => ipcRenderer.invoke('hermes:workspace:sanitize', cwd),
   settings: {

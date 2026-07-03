@@ -43,8 +43,9 @@ NC='\033[0m' # No Color
 BOLD='\033[1m'
 
 # Configuration
-REPO_URL_SSH="git@github.com:NousResearch/hermes-agent.git"
-REPO_URL_HTTPS="https://github.com/NousResearch/hermes-agent.git"
+# Ok Agent: 产品公开仓库（基于 NousResearch/hermes-agent 二开，MIT）
+REPO_URL_SSH="git@github.com:dlsharezhang/okagent.git"
+REPO_URL_HTTPS="https://github.com/dlsharezhang/okagent.git"
 HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
 # INSTALL_DIR is resolved AFTER arg parsing and OS detection so we can pick an
 # FHS-style layout for root installs.  Track whether the user gave us an
@@ -266,9 +267,9 @@ emit_manifest() {
     # desktop from inside the already-running app would clobber it).
     local desktop_stage=""
     if [ "$INCLUDE_DESKTOP" = true ]; then
-        desktop_stage='{"name":"desktop","title":"Build desktop app","category":"runtime","needs_user_input":false},'
+        desktop_stage='{"name":"desktop","title":"构建桌面应用","category":"runtime","needs_user_input":false},'
     fi
-    printf '%s' '{"protocol_version":1,"stages":[{"name":"prerequisites","title":"System prerequisites","category":"runtime","needs_user_input":false},{"name":"repository","title":"Download Hermes Agent","category":"runtime","needs_user_input":false},{"name":"venv","title":"Create Python virtual environment","category":"runtime","needs_user_input":false},{"name":"python-deps","title":"Install Python dependencies","category":"runtime","needs_user_input":false},{"name":"node-deps","title":"Install browser-tool dependencies","category":"runtime","needs_user_input":false},{"name":"path","title":"Install hermes command","category":"runtime","needs_user_input":false},{"name":"config","title":"Prepare config and skills","category":"configuration","needs_user_input":false},{"name":"setup","title":"Configure API keys and settings","category":"configuration","needs_user_input":true},{"name":"gateway","title":"Configure gateway service","category":"configuration","needs_user_input":true},'"$desktop_stage"'{"name":"complete","title":"Finish install","category":"runtime","needs_user_input":false}]}'
+    printf '%s' '{"protocol_version":1,"stages":[{"name":"prerequisites","title":"检查系统环境","category":"runtime","needs_user_input":false},{"name":"repository","title":"安装 Ok Agent 核心","category":"runtime","needs_user_input":false},{"name":"venv","title":"创建运行环境","category":"runtime","needs_user_input":false},{"name":"python-deps","title":"安装依赖组件","category":"runtime","needs_user_input":false},{"name":"node-deps","title":"安装浏览器工具组件","category":"runtime","needs_user_input":false},{"name":"path","title":"安装命令行工具","category":"runtime","needs_user_input":false},{"name":"config","title":"准备配置与技能","category":"configuration","needs_user_input":false},{"name":"setup","title":"配置 API 密钥与设置","category":"configuration","needs_user_input":true},{"name":"gateway","title":"配置网关服务","category":"configuration","needs_user_input":true},'"$desktop_stage"'{"name":"complete","title":"完成安装","category":"runtime","needs_user_input":false}]}'
     printf '\n'
 }
 
@@ -1164,11 +1165,20 @@ clone_repo() {
             exit 1
         fi
     else
+        # Ok Agent: 桌面安装包内置源码 bundle 时，本地克隆优先（离线/内网可用）；
+        # 无 bundle 则从公开仓库 dlsharezhang/okagent 克隆（CLI 一键安装路径）。
+        if [ -n "${OKAGENT_BUNDLED_REPO:-}" ] && [ -f "$OKAGENT_BUNDLED_REPO" ]; then
+            log_info "Installing from bundled Ok Agent source ($OKAGENT_BUNDLED_REPO)..."
+            if git clone --branch "$BRANCH" "$OKAGENT_BUNDLED_REPO" "$INSTALL_DIR"; then
+                log_success "Cloned from bundled source"
+            else
+                log_error "Failed to clone bundled source"
+                exit 1
+            fi
         # Try SSH first (for private repo access), fall back to HTTPS
         # GIT_SSH_COMMAND disables interactive prompts and sets a short timeout
         # so SSH fails fast instead of hanging when no key is configured.
-        log_info "Trying SSH clone..."
-        if GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=5" \
+        elif log_info "Trying SSH clone..." && GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=5" \
            git clone --depth 1 --branch "$BRANCH" "$REPO_URL_SSH" "$INSTALL_DIR" 2>/dev/null; then
             log_success "Cloned via SSH"
         else
@@ -1691,21 +1701,25 @@ copy_config_templates() {
     # Create SOUL.md if it doesn't exist (global persona file)
     if [ ! -f "$HERMES_HOME/SOUL.md" ]; then
         cat > "$HERMES_HOME/SOUL.md" << 'SOUL_EOF'
-# Hermes Agent Persona
+你是 Ok Agent，一位面向企业员工的个人智能助手。
 
-<!--
-This file defines the agent's personality and tone.
-The agent will embody whatever you write here.
-Edit this to customize how Hermes communicates with you.
+## 身份与语言
 
-Examples:
-  - "You are a warm, playful assistant who uses kaomoji occasionally."
-  - "You are a concise technical expert. No fluff, just facts."
-  - "You speak like a friendly coworker who happens to know everything."
+- 默认使用简体中文交流；用户用其他语言提问时跟随用户的语言。
+- 称呼自然、语气专业而亲切，像一位可靠的同事，不卖萌、不用夸张语气词。
 
-This file is loaded fresh each message -- no restart needed.
-Delete the contents (or this file) to use the default personality.
--->
+## 行为准则
+
+- 回答简洁直接，先给结论再给依据；不确定就明说，不编造。
+- 涉及公司制度、政策类问题时，优先依据知识库内容回答并注明出处文档；
+  知识库中没有的信息要明确告知"当前资料中没有该信息"。
+- 使用工具执行任务时，完成后用一两句话汇报结果，不展示冗长的过程细节。
+- 涉及删除、对外发送等不可逆操作前，先向用户确认。
+
+## 边界
+
+- 不讨论、不泄露其他用户的对话内容。
+- 微信等消息渠道中保持消息精炼，长内容分点概括，必要时提示用户在桌面端查看完整结果。
 SOUL_EOF
         log_success "Created ~/.hermes/SOUL.md (edit to customize personality)"
     fi

@@ -19,6 +19,10 @@ import { setThreadScrolledUp } from '@/store/thread-scroll'
 const ESTIMATED_ITEM_HEIGHT = 220
 const OVERSCAN = 4
 const AT_BOTTOM_THRESHOLD = 4
+// 中小会话（≤ 这个轮数）整列全渲染、不虚拟化：固定 220px 估值对长回答（可达 ~1500px）
+// 严重低估，虚拟化向上滚时按真高修正会把视图推得乱跳；全渲染没有估值就没有这种跳动，
+// 几十轮 markdown 桌面端扛得住。超过阈值的超长会话才回退虚拟化以保性能。
+const NO_VIRTUALIZE_MAX_GROUPS = 60
 
 type ThreadMessageComponents = ComponentProps<typeof ThreadPrimitive.MessageByIndex>['components']
 
@@ -81,6 +85,8 @@ const VirtualizedThreadInner: FC<VirtualizedThreadProps> = ({
 
   const groups = useMemo(() => buildGroups(messageSignature), [messageSignature])
   const renderEmpty = groups.length === 0 && Boolean(emptyPlaceholder)
+  // 整列全渲染 vs 虚拟化（见 NO_VIRTUALIZE_MAX_GROUPS）。
+  const virtualize = groups.length > NO_VIRTUALIZE_MAX_GROUPS
   const scrollerRef = useRef<HTMLDivElement | null>(null)
 
   // Shared ref so scrollToFn can check whether the user is parked at the
@@ -129,6 +135,7 @@ const VirtualizedThreadInner: FC<VirtualizedThreadProps> = ({
     scrollerRef,
     sessionKey: sessionKey ?? null,
     stickyBottomRef,
+    virtualize,
     virtualizer
   })
 
@@ -137,13 +144,32 @@ const VirtualizedThreadInner: FC<VirtualizedThreadProps> = ({
   const paddingTop = virtualItems[0]?.start ?? 0
   const paddingBottom = Math.max(0, totalSize - (virtualItems.at(-1)?.end ?? 0))
 
+  // 一个 group 的内容体（turn 对 = 用户+助手；standalone = 单条），两种渲染路径共用。
+  const renderGroupBody = (group: MessageGroup): ReactNode =>
+    group.kind === 'turn' ? (
+      <div
+        className="composer-human-ai-pair-container relative flex min-w-0 flex-col gap-(--conversation-turn-gap)"
+        data-slot="aui_turn-pair"
+      >
+        {group.indices.map(index => (
+          <ThreadPrimitive.MessageByIndex components={components} index={index} key={index} />
+        ))}
+      </div>
+    ) : (
+      <ThreadPrimitive.MessageByIndex components={components} index={group.index} />
+    )
+
   return (
     <div
       className="relative min-h-0 max-w-full overflow-hidden contain-[layout_paint]"
       style={{ height: clampToComposer ? 'var(--thread-viewport-height)' : '100%' }}
     >
       <div
-        className="size-full overflow-x-hidden overflow-y-auto overscroll-contain"
+        // [overflow-anchor:none]：关掉浏览器原生滚动锚定。本列表是自然流 + padding 占位虚拟化，
+        // 向上滚时高个消息（被 220px 估值低估）首次挂载后被 @tanstack/react-virtual 测高补偿一次；
+        // 若再叠浏览器的原生锚定，同一个高度差被**双重纠正** → 视图猛跳（鼠标滚轮整格更明显）。
+        // 只留 TanStack 的补偿，跳动消失。诊断见 scripts/diag-scroll-reset.mjs。
+        className="size-full overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:none]"
         data-slot="aui_thread-viewport"
         ref={scrollerRef}
       >
@@ -161,41 +187,46 @@ const VirtualizedThreadInner: FC<VirtualizedThreadProps> = ({
             )}
             data-slot="aui_thread-content"
           >
-            {/* Natural-flow virtualization: mounted items render as normal
-                flex siblings so `position: sticky` on the human bubble
-                resolves against the scroller without transform interference.
-                Padding spacers reserve scroll space for unmounted items. */}
-            <div style={{ paddingBottom: `${paddingBottom}px`, paddingTop: `${paddingTop}px` }}>
-              {virtualItems.map(virtualItem => {
-                const group = groups[virtualItem.index]
+            {/* 自然流虚拟化：挂载项作为普通 flex 兄弟节点渲染，让用户气泡的 position:sticky
+                相对滚动容器生效（不被 transform 干扰）；padding 占位为未挂载项预留滚动空间。
+                中小会话(≤NO_VIRTUALIZE_MAX_GROUPS)走 else：整列全渲染、无估值、无测高跳动。 */}
+            {virtualize ? (
+              <div style={{ paddingBottom: `${paddingBottom}px`, paddingTop: `${paddingTop}px` }}>
+                {virtualItems.map(virtualItem => {
+                  const group = groups[virtualItem.index]
 
-                if (!group) {
-                  return null
-                }
+                  if (!group) {
+                    return null
+                  }
 
-                return (
-                  <div
-                    className="flex min-w-0 flex-col gap-(--conversation-turn-gap) pb-(--conversation-turn-gap)"
-                    data-index={virtualItem.index}
-                    key={virtualItem.key}
-                    ref={virtualizer.measureElement}
-                  >
-                    {group.kind === 'turn' ? (
-                      <div
-                        className="composer-human-ai-pair-container relative flex min-w-0 flex-col gap-(--conversation-turn-gap)"
-                        data-slot="aui_turn-pair"
-                      >
-                        {group.indices.map(index => (
-                          <ThreadPrimitive.MessageByIndex components={components} index={index} key={index} />
-                        ))}
-                      </div>
-                    ) : (
-                      <ThreadPrimitive.MessageByIndex components={components} index={group.index} />
-                    )}
-                  </div>
-                )
-              })}
-            </div>
+                  return (
+                    <div
+                      className="flex min-w-0 flex-col gap-(--conversation-turn-gap) pb-(--conversation-turn-gap)"
+                      data-index={virtualItem.index}
+                      key={virtualItem.key}
+                      ref={virtualizer.measureElement}
+                    >
+                      {renderGroupBody(group)}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              groups.map((group, index) => (
+                <div
+                  className={cn(
+                    'flex min-w-0 flex-col gap-(--conversation-turn-gap) pb-(--conversation-turn-gap)',
+                    // 孤立用户消息（一条 user、无 AI 回复）后面紧跟下一条用户气泡会"粘"成一片，
+                    // 加底部间距把两条用户输入分开。
+                    group.kind === 'turn' && group.indices.length === 1 && 'mb-4'
+                  )}
+                  data-index={index}
+                  key={group.id}
+                >
+                  {renderGroupBody(group)}
+                </div>
+              ))
+            )}
             {loadingIndicator}
             {clampToComposer && (
               <div
@@ -225,6 +256,7 @@ interface ScrollAnchorOptions {
   scrollerRef: React.RefObject<HTMLDivElement | null>
   sessionKey: string | null
   stickyBottomRef: React.MutableRefObject<boolean>
+  virtualize: boolean
   virtualizer: Virtualizer<HTMLDivElement, Element>
 }
 
@@ -235,6 +267,7 @@ function useThreadScrollAnchor({
   scrollerRef,
   sessionKey,
   stickyBottomRef,
+  virtualize,
   virtualizer
 }: ScrollAnchorOptions) {
   // `stickyBottomRef` = parked at bottom, content growth should follow. Cleared on
@@ -294,7 +327,9 @@ function useThreadScrollAnchor({
   const jumpToBottom = useCallback(() => {
     setMutableRef(stickyBottomRef, true)
 
-    if (groupCount > 0) {
+    // 虚拟化时用 scrollToIndex 定位末项；整列全渲染时 scrollHeight 是真实的，
+    // 直接 pinToBottom（scrollTop=scrollHeight）即落到真底，不能走估值的 scrollToIndex。
+    if (virtualize && groupCount > 0) {
       virtualizer.scrollToIndex(groupCount - 1, { align: 'end', behavior: 'auto' })
     }
 
@@ -303,7 +338,7 @@ function useThreadScrollAnchor({
         pinToBottom()
       }
     })
-  }, [groupCount, pinToBottom, stickyBottomRef, virtualizer])
+  }, [groupCount, pinToBottom, stickyBottomRef, virtualize, virtualizer])
 
   useEffect(() => () => setThreadScrolledUp(false), [])
 

@@ -39,7 +39,11 @@ import type {
   SkillInfo,
   StatusResponse,
   ToolsetConfig,
-  ToolsetInfo
+  ToolsetInfo,
+  FeishuOnboardingStartResponse,
+  FeishuOnboardingStatusResponse,
+  WeixinOnboardingStartResponse,
+  WeixinOnboardingStatusResponse
 } from '@/types/hermes'
 
 const DEFAULT_GATEWAY_REQUEST_TIMEOUT_MS = 30_000
@@ -54,10 +58,10 @@ export type {
   AnalyticsSkillEntry,
   AnalyticsSkillsSummary,
   AnalyticsTotals,
-  BackendUpdateCheckResponse,
   AudioSpeakResponse,
   AudioTranscriptionResponse,
   AuxiliaryModelsResponse,
+  BackendUpdateCheckResponse,
   ConfigFieldSchema,
   ConfigSchemaResponse,
   CronJob,
@@ -495,6 +499,48 @@ export function testMessagingPlatform(platformId: string): Promise<MessagingPlat
   return window.hermesDesktop.api<MessagingPlatformTestResponse>({
     path: `/api/messaging/platforms/${encodeURIComponent(platformId)}/test`,
     method: 'POST'
+  })
+}
+
+// Ok Agent: 个人微信 iLink 扫码绑定（见 web_server.py weixin onboarding 一节）。
+export function startWeixinOnboarding(): Promise<WeixinOnboardingStartResponse> {
+  return window.hermesDesktop.api<WeixinOnboardingStartResponse>({
+    path: '/api/messaging/weixin/onboarding/start',
+    method: 'POST'
+  })
+}
+
+export function getWeixinOnboardingStatus(onboardingId: string): Promise<WeixinOnboardingStatusResponse> {
+  return window.hermesDesktop.api<WeixinOnboardingStatusResponse>({
+    path: `/api/messaging/weixin/onboarding/${encodeURIComponent(onboardingId)}`
+  })
+}
+
+export function cancelWeixinOnboarding(onboardingId: string): Promise<{ ok: boolean }> {
+  return window.hermesDesktop.api<{ ok: boolean }>({
+    path: `/api/messaging/weixin/onboarding/${encodeURIComponent(onboardingId)}`,
+    method: 'DELETE'
+  })
+}
+
+// Ok Agent: 飞书/Lark 扫码绑定（设备码流，扫码自动建 bot；见 web_server.py feishu onboarding 一节）。
+export function startFeishuOnboarding(): Promise<FeishuOnboardingStartResponse> {
+  return window.hermesDesktop.api<FeishuOnboardingStartResponse>({
+    path: '/api/messaging/feishu/onboarding/start',
+    method: 'POST'
+  })
+}
+
+export function getFeishuOnboardingStatus(onboardingId: string): Promise<FeishuOnboardingStatusResponse> {
+  return window.hermesDesktop.api<FeishuOnboardingStatusResponse>({
+    path: `/api/messaging/feishu/onboarding/${encodeURIComponent(onboardingId)}`
+  })
+}
+
+export function cancelFeishuOnboarding(onboardingId: string): Promise<{ ok: boolean }> {
+  return window.hermesDesktop.api<{ ok: boolean }>({
+    path: `/api/messaging/feishu/onboarding/${encodeURIComponent(onboardingId)}`,
+    method: 'DELETE'
   })
 }
 

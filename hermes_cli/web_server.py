@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager, contextmanager
 import asyncio
 import base64
 import binascii
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hmac
 import importlib.util
@@ -3380,6 +3380,8 @@ _PLATFORM_OVERRIDES: dict[str, dict[str, Any]] = {
             "FEISHU_VERIFICATION_TOKEN",
         ),
         "required_env": ("FEISHU_APP_ID", "FEISHU_APP_SECRET"),
+        # Ok Agent: 凭据由扫码 onboarding 流程自动创建并写入（scan-to-create），env_vars 仅作展示。
+        "qr_onboarding": True,
     },
     "wecom": {
         "name": "WeCom (group bot)",
@@ -3406,11 +3408,18 @@ _PLATFORM_OVERRIDES: dict[str, dict[str, Any]] = {
         ),
     },
     "weixin": {
-        "name": "WeChat (Official Account)",
-        "description": "Connect a WeChat Official Account.",
-        "docs_url": "https://developers.weixin.qq.com/doc/offiaccount/Getting_Started/Overview.html",
-        "env_vars": ("WEIXIN_ACCOUNT_ID", "WEIXIN_TOKEN", "WEIXIN_BASE_URL"),
-        "required_env": ("WEIXIN_ACCOUNT_ID", "WEIXIN_TOKEN"),
+        # Ok Agent: 个人微信经腾讯 iLink 扫码绑定（bot 身份私聊），不是公众号。
+        # 凭据由扫码 onboarding 流程写入，不支持手填——env_vars 仅作展示。
+        "name": "WeChat 微信（个人号扫码）",
+        "description": "用微信扫码绑定个人助手（iLink bot 私聊）。",
+        "docs_url": "",
+        "env_vars": (
+            "WEIXIN_ACCOUNT_ID",
+            "WEIXIN_ALLOWED_USERS",
+            "WEIXIN_DM_POLICY",
+        ),
+        "required_env": ("WEIXIN_ACCOUNT_ID",),
+        "qr_onboarding": True,
     },
     "bluebubbles": {
         "name": "BlueBubbles (iMessage)",
@@ -3765,6 +3774,9 @@ def _build_catalog_entry(
         "docs_url": override.get("docs_url", ""),
         "env_vars": env_vars,
         "required_env": required_env,
+        # Ok Agent: 平台凭据经扫码 onboarding 获取（如个人微信 iLink），
+        # 前端据此渲染扫码卡片而非手填表单。
+        "qr_onboarding": bool(override.get("qr_onboarding")),
     }
 
 
@@ -3858,6 +3870,7 @@ def _messaging_platform_payload(
         "name": entry["name"],
         "description": entry["description"],
         "docs_url": entry["docs_url"],
+        "qr_onboarding": bool(entry.get("qr_onboarding")),
         "enabled": enabled,
         "configured": configured,
         "gateway_running": gateway_running,
@@ -4258,6 +4271,448 @@ async def apply_telegram_onboarding(
 async def cancel_telegram_onboarding(pairing_id: str):
     with _telegram_onboarding_lock:
         _telegram_onboarding_pairings.pop(pairing_id, None)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Ok Agent: Weixin (personal WeChat, iLink) QR onboarding.
+#
+# Mirrors the Telegram onboarding endpoints above, but drives Tencent iLink's
+# QR login directly (same state machine as gateway.platforms.weixin.qr_login:
+# wait / scaned / scaned_but_redirect / expired-with-refresh / confirmed).
+# On confirm the credentials are persisted exactly like the CLI setup flow
+# (_setup_weixin) and the gateway is auto-restarted so the adapter picks the
+# new token up without a manual step.
+# ---------------------------------------------------------------------------
+
+_WEIXIN_ONBOARDING_TTL_SECONDS = 600
+_WEIXIN_QR_MAX_REFRESH = 3
+
+
+@dataclass
+class _WeixinOnboardingSession:
+    qrcode_value: str
+    qr_url: str
+    base_url: str
+    refresh_count: int = 0
+    created_ts: float = 0.0
+    confirmed: bool = False
+    account_id: str = ""
+    user_id: str = ""
+
+
+_weixin_onboarding_lock = threading.Lock()
+_weixin_onboarding_sessions: dict[str, _WeixinOnboardingSession] = {}
+
+
+def _prune_weixin_onboarding_sessions() -> None:
+    now = time.time()
+    stale = [
+        sid for sid, rec in _weixin_onboarding_sessions.items()
+        if now - rec.created_ts > _WEIXIN_ONBOARDING_TTL_SECONDS
+    ]
+    for sid in stale:
+        _weixin_onboarding_sessions.pop(sid, None)
+
+
+async def _weixin_fetch_qr() -> tuple[str, str]:
+    """Fetch a fresh login QR from iLink. Returns (qrcode_value, qr_url)."""
+    import aiohttp as _aiohttp
+
+    from gateway.platforms.weixin import (
+        EP_GET_BOT_QR,
+        ILINK_BASE_URL,
+        QR_TIMEOUT_MS,
+        _api_get,
+        _make_ssl_connector,
+    )
+
+    async with _aiohttp.ClientSession(
+        trust_env=True, connector=_make_ssl_connector()
+    ) as session:
+        qr_resp = await _api_get(
+            session,
+            base_url=ILINK_BASE_URL,
+            endpoint=f"{EP_GET_BOT_QR}?bot_type=3",
+            timeout_ms=QR_TIMEOUT_MS,
+        )
+    qrcode_value = str(qr_resp.get("qrcode") or "")
+    qr_url = str(qr_resp.get("qrcode_img_content") or "")
+    if not qrcode_value:
+        raise HTTPException(
+            status_code=502, detail="iLink 未返回二维码，请稍后重试。"
+        )
+    return qrcode_value, qr_url or qrcode_value
+
+
+def _weixin_save_credentials(creds: dict[str, str]) -> None:
+    """Persist confirmed credentials — parity with hermes_cli._setup_weixin."""
+    from gateway.platforms.weixin import save_weixin_account
+    from hermes_cli.config import get_env_value, save_env_value
+
+    from hermes_constants import get_hermes_home
+
+    save_weixin_account(
+        str(get_hermes_home()),
+        account_id=creds["account_id"],
+        token=creds["token"],
+        base_url=creds["base_url"],
+        user_id=creds.get("user_id", ""),
+    )
+    save_env_value("WEIXIN_ACCOUNT_ID", creds["account_id"])
+    save_env_value("WEIXIN_TOKEN", creds["token"])
+    if creds.get("base_url"):
+        save_env_value("WEIXIN_BASE_URL", creds["base_url"])
+    save_env_value(
+        "WEIXIN_CDN_BASE_URL",
+        get_env_value("WEIXIN_CDN_BASE_URL")
+        or "https://novac2c.cdn.weixin.qq.com/c2c",
+    )
+    # 默认安全策略：私聊仅扫码账号本人，群聊禁用（与产品语义一致；
+    # 用户可在消息平台页再放宽）。
+    save_env_value("WEIXIN_DM_POLICY", "allowlist")
+    save_env_value("WEIXIN_ALLOW_ALL_USERS", "false")
+    save_env_value("WEIXIN_ALLOWED_USERS", creds.get("user_id", ""))
+    save_env_value("WEIXIN_GROUP_POLICY", "disabled")
+
+
+def _restart_gateway_after_weixin_onboarding() -> dict[str, Any]:
+    """绑定成功后按当前 HERMES_HOME 语义重启网关。
+
+    不能用 ``gateway restart``：它面向已安装的 launchd/systemd 服务，会击中
+    机器级服务（可能属于另一套 Hermes 安装），而 Ok Agent 开发/桌面形态的
+    网关是手工或托管的前台进程。``gateway run --replace`` 通过 HERMES_HOME
+    的 pidfile 替换旧进程，目标始终是本实例自己的网关。
+    """
+    import subprocess
+
+    try:
+        from hermes_constants import get_hermes_home
+
+        log_path = Path(get_hermes_home()) / "logs" / "gateway-run.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(log_path, "ab") as logf:
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "hermes_cli.main", "gateway", "run", "--replace"],
+                stdout=logf,
+                stderr=logf,
+                start_new_session=True,
+            )
+    except Exception as exc:
+        _log.exception("weixin onboarding: gateway run --replace failed to spawn")
+        return {"restart_started": False, "restart_error": str(exc)}
+    return {
+        "restart_started": True,
+        "restart_action": "gateway-run-replace",
+        "restart_pid": proc.pid,
+    }
+
+
+@app.post("/api/messaging/weixin/onboarding/start")
+async def start_weixin_onboarding():
+    qrcode_value, qr_url = await _weixin_fetch_qr()
+    from gateway.platforms.weixin import ILINK_BASE_URL
+
+    onboarding_id = secrets.token_urlsafe(16)
+    with _weixin_onboarding_lock:
+        _prune_weixin_onboarding_sessions()
+        _weixin_onboarding_sessions[onboarding_id] = _WeixinOnboardingSession(
+            qrcode_value=qrcode_value,
+            qr_url=qr_url,
+            base_url=ILINK_BASE_URL,
+            created_ts=time.time(),
+        )
+    return {"onboarding_id": onboarding_id, "qr_url": qr_url}
+
+
+@app.get("/api/messaging/weixin/onboarding/{onboarding_id}")
+async def get_weixin_onboarding_status(onboarding_id: str):
+    import aiohttp as _aiohttp
+
+    from gateway.platforms.weixin import (
+        EP_GET_QR_STATUS,
+        ILINK_BASE_URL,
+        QR_TIMEOUT_MS,
+        _api_get,
+        _make_ssl_connector,
+    )
+
+    with _weixin_onboarding_lock:
+        _prune_weixin_onboarding_sessions()
+        record = _weixin_onboarding_sessions.get(onboarding_id)
+        if not record:
+            raise HTTPException(
+                status_code=404, detail="扫码会话不存在或已过期，请重新开始。"
+            )
+        if record.confirmed:
+            return {
+                "status": "confirmed",
+                "account_id": record.account_id,
+                "user_id": record.user_id,
+            }
+        qrcode_value = record.qrcode_value
+        base_url = record.base_url
+
+    try:
+        async with _aiohttp.ClientSession(
+            trust_env=True, connector=_make_ssl_connector()
+        ) as session:
+            status_resp = await _api_get(
+                session,
+                base_url=base_url,
+                endpoint=f"{EP_GET_QR_STATUS}?qrcode={qrcode_value}",
+                timeout_ms=QR_TIMEOUT_MS,
+            )
+    except Exception as exc:
+        _log.warning("weixin onboarding poll failed: %s", exc)
+        return {"status": "wait"}
+
+    status = str(status_resp.get("status") or "wait")
+
+    if status == "scaned":
+        return {"status": "scanned"}
+
+    if status == "scaned_but_redirect":
+        redirect_host = str(status_resp.get("redirect_host") or "")
+        if redirect_host:
+            with _weixin_onboarding_lock:
+                rec = _weixin_onboarding_sessions.get(onboarding_id)
+                if rec:
+                    rec.base_url = f"https://{redirect_host}"
+        return {"status": "scanned"}
+
+    if status == "expired":
+        with _weixin_onboarding_lock:
+            rec = _weixin_onboarding_sessions.get(onboarding_id)
+            if not rec:
+                raise HTTPException(status_code=404, detail="扫码会话已结束。")
+            if rec.refresh_count >= _WEIXIN_QR_MAX_REFRESH:
+                _weixin_onboarding_sessions.pop(onboarding_id, None)
+                raise HTTPException(
+                    status_code=410, detail="二维码多次过期，请重新开始绑定。"
+                )
+            rec.refresh_count += 1
+        qrcode_value, qr_url = await _weixin_fetch_qr()
+        with _weixin_onboarding_lock:
+            rec = _weixin_onboarding_sessions.get(onboarding_id)
+            if rec:
+                rec.qrcode_value = qrcode_value
+                rec.qr_url = qr_url
+                rec.base_url = ILINK_BASE_URL
+        return {"status": "refreshed", "qr_url": qr_url}
+
+    if status == "confirmed":
+        creds = {
+            "account_id": str(status_resp.get("ilink_bot_id") or ""),
+            "token": str(status_resp.get("bot_token") or ""),
+            "base_url": str(status_resp.get("baseurl") or ILINK_BASE_URL),
+            "user_id": str(status_resp.get("ilink_user_id") or ""),
+        }
+        if not creds["account_id"] or not creds["token"]:
+            raise HTTPException(
+                status_code=502, detail="登录确认成功但凭据不完整，请重试。"
+            )
+        try:
+            _weixin_save_credentials(creds)
+        except Exception:
+            _log.exception("weixin onboarding: credential save failed")
+            raise HTTPException(status_code=500, detail="凭据保存失败，请重试。")
+        with _weixin_onboarding_lock:
+            rec = _weixin_onboarding_sessions.get(onboarding_id)
+            if rec:
+                rec.confirmed = True
+                rec.account_id = creds["account_id"]
+                rec.user_id = creds["user_id"]
+        restart_result = _restart_gateway_after_weixin_onboarding()
+        return {
+            "status": "confirmed",
+            "account_id": creds["account_id"],
+            "user_id": creds["user_id"],
+            "needs_restart": not restart_result["restart_started"],
+            **restart_result,
+        }
+
+    return {"status": "wait"}
+
+
+@app.delete("/api/messaging/weixin/onboarding/{onboarding_id}")
+async def cancel_weixin_onboarding(onboarding_id: str):
+    with _weixin_onboarding_lock:
+        _weixin_onboarding_sessions.pop(onboarding_id, None)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Feishu / Lark 扫码绑定 onboarding（Ok Agent）—— 仿 weixin onboarding。
+#
+# 重活在 gateway.platforms.feishu：设备码注册流（_init/_begin/_poll_registration），
+# 用户用飞书 App 扫码后，飞书**自动创建一个配好的 bot 应用**并返回 app_id/app_secret
+# （与 `hermes gateway setup` 共用同一套逻辑）。这里把它驱动到消息平台页 HTTP 上：
+# start 返回二维码、阻塞轮询放后台线程、status 读进度；扫码成功后像 _setup_feishu
+# 一样落 FEISHU_* 凭据、启用平台并重启网关。
+# ---------------------------------------------------------------------------
+
+_FEISHU_ONBOARDING_TTL_SECONDS = 700  # 设备码 expire_in ~600 + 余量
+
+
+@dataclass
+class _FeishuOnboardingSession:
+    device_code: str
+    qr_url: str
+    domain: str
+    interval: int
+    expire_in: int
+    created_ts: float = 0.0
+    confirmed: bool = False
+    failed: bool = False
+    creds_saved: bool = False
+    app_id: str = ""
+    app_secret: str = ""
+    open_id: str = ""
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+
+
+_feishu_onboarding_lock = threading.Lock()
+_feishu_onboarding_sessions: dict[str, _FeishuOnboardingSession] = {}
+
+
+def _prune_feishu_onboarding_sessions() -> None:
+    now = time.time()
+    stale = [
+        sid for sid, rec in _feishu_onboarding_sessions.items()
+        if now - rec.created_ts > _FEISHU_ONBOARDING_TTL_SECONDS
+    ]
+    for sid in stale:
+        _feishu_onboarding_sessions.pop(sid, None)
+
+
+def _feishu_poll_worker(onboarding_id: str) -> None:
+    """后台线程：阻塞轮询设备码流（复用 feishu._poll_registration），把结果写回会话。"""
+    from gateway.platforms import feishu as _feishu
+
+    with _feishu_onboarding_lock:
+        rec = _feishu_onboarding_sessions.get(onboarding_id)
+        if not rec:
+            return
+        device_code, interval, expire_in, domain, cancel_event = (
+            rec.device_code, rec.interval, rec.expire_in, rec.domain, rec.cancel_event,
+        )
+    try:
+        result = _feishu._poll_registration(
+            device_code=device_code, interval=interval, expire_in=expire_in, domain=domain,
+            cancel_event=cancel_event,
+        )
+    except Exception:
+        _log.exception("feishu onboarding: poll worker crashed")
+        result = None
+    with _feishu_onboarding_lock:
+        rec = _feishu_onboarding_sessions.get(onboarding_id)
+        if not rec:
+            return
+        if result and result.get("app_id") and result.get("app_secret"):
+            rec.app_id = str(result["app_id"])
+            rec.app_secret = str(result["app_secret"])
+            rec.domain = str(result.get("domain") or rec.domain)
+            rec.open_id = str(result.get("open_id") or "")
+            rec.confirmed = True
+        else:
+            rec.failed = True
+
+
+def _feishu_save_credentials(*, app_id: str, app_secret: str, domain: str, open_id: str) -> None:
+    """落凭据 + 合理默认 —— 与 hermes_cli._setup_feishu 对齐。"""
+    from hermes_cli.config import save_env_value
+
+    save_env_value("FEISHU_APP_ID", app_id)
+    save_env_value("FEISHU_APP_SECRET", app_secret)
+    save_env_value("FEISHU_DOMAIN", domain or "feishu")
+    save_env_value("FEISHU_CONNECTION_MODE", "websocket")
+    # 默认安全策略：仅扫码本人，群聊白名单（与微信一致；用户可在消息平台页放宽）。
+    save_env_value("FEISHU_GROUP_POLICY", "allowlist")
+    save_env_value("FEISHU_ALLOW_ALL_USERS", "false")
+    if open_id:
+        save_env_value("FEISHU_ALLOWED_USERS", open_id)
+
+
+@app.post("/api/messaging/feishu/onboarding/start")
+async def start_feishu_onboarding():
+    from gateway.platforms import feishu as _feishu
+
+    domain = "feishu"
+    try:
+        await asyncio.to_thread(_feishu._init_registration, domain)
+        begin = await asyncio.to_thread(_feishu._begin_registration, domain)
+    except Exception as exc:
+        _log.warning("feishu onboarding start failed: %s", exc)
+        raise HTTPException(status_code=502, detail=f"飞书扫码注册初始化失败：{exc}")
+
+    onboarding_id = secrets.token_urlsafe(16)
+    with _feishu_onboarding_lock:
+        _prune_feishu_onboarding_sessions()
+        _feishu_onboarding_sessions[onboarding_id] = _FeishuOnboardingSession(
+            device_code=str(begin["device_code"]),
+            qr_url=str(begin["qr_url"]),
+            domain=domain,
+            interval=int(begin.get("interval") or 5),
+            expire_in=int(begin.get("expire_in") or 600),
+            created_ts=time.time(),
+        )
+    threading.Thread(
+        target=_feishu_poll_worker, args=(onboarding_id,),
+        name="feishu-onboard", daemon=True,
+    ).start()
+    return {"onboarding_id": onboarding_id, "qr_url": begin["qr_url"]}
+
+
+@app.get("/api/messaging/feishu/onboarding/{onboarding_id}")
+async def get_feishu_onboarding_status(onboarding_id: str):
+    with _feishu_onboarding_lock:
+        _prune_feishu_onboarding_sessions()
+        rec = _feishu_onboarding_sessions.get(onboarding_id)
+        if not rec:
+            raise HTTPException(status_code=404, detail="扫码会话不存在或已过期，请重新开始。")
+        if rec.failed:
+            _feishu_onboarding_sessions.pop(onboarding_id, None)
+            raise HTTPException(status_code=410, detail="二维码已过期或被拒绝，请重新开始绑定。")
+        if rec.confirmed and rec.creds_saved:
+            return {"status": "confirmed", "app_id": rec.app_id}
+        first_confirm = rec.confirmed and not rec.creds_saved
+        if first_confirm:
+            rec.creds_saved = True  # 锁内抢占，防并发轮询重复落凭据/重启
+            creds = {
+                "app_id": rec.app_id, "app_secret": rec.app_secret,
+                "domain": rec.domain, "open_id": rec.open_id,
+            }
+
+    if not first_confirm:
+        return {"status": "wait"}
+
+    # 首次确认：落凭据 + 启用 feishu 平台 + 重启网关（与 telegram/weixin onboarding 一致）
+    try:
+        _feishu_save_credentials(**creds)
+        _write_platform_enabled("feishu", True)
+    except Exception:
+        _log.exception("feishu onboarding: credential save failed")
+        with _feishu_onboarding_lock:  # 回滚抢占，允许重试
+            r = _feishu_onboarding_sessions.get(onboarding_id)
+            if r:
+                r.creds_saved = False
+        raise HTTPException(status_code=500, detail="凭据保存失败，请重试。")
+    restart_result = _restart_gateway_after_weixin_onboarding()
+    return {
+        "status": "confirmed",
+        "app_id": creds["app_id"],
+        "needs_restart": not restart_result["restart_started"],
+        **restart_result,
+    }
+
+
+@app.delete("/api/messaging/feishu/onboarding/{onboarding_id}")
+async def cancel_feishu_onboarding(onboarding_id: str):
+    with _feishu_onboarding_lock:
+        rec = _feishu_onboarding_sessions.pop(onboarding_id, None)
+    if rec is not None:
+        rec.cancel_event.set()  # 立即叫停后台轮询线程，不再傻等设备码过期(~600s)
     return {"ok": True}
 
 

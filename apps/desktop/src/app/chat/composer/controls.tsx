@@ -3,7 +3,7 @@ import { Codicon } from '@/components/ui/codicon'
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
 import { triggerHaptic } from '@/lib/haptics'
-import { AudioLines, Layers3, Loader2, Square, SteeringWheel } from '@/lib/icons'
+import { AudioLines, Layers3, Loader2, Sparkles, Square, SteeringWheel } from '@/lib/icons'
 import { formatCombo } from '@/lib/keybinds/combo'
 import { cn } from '@/lib/utils'
 
@@ -44,9 +44,11 @@ export function ComposerControls({
   conversation,
   disabled,
   hasComposerPayload,
+  optimizing,
   state,
   voiceStatus,
   onDictate,
+  onOptimize,
   onSteer
 }: {
   busy: boolean
@@ -56,9 +58,11 @@ export function ComposerControls({
   conversation: ConversationProps
   disabled: boolean
   hasComposerPayload: boolean
+  optimizing?: boolean
   state: ChatBarState
   voiceStatus: VoiceStatus
   onDictate: () => void
+  onOptimize?: () => void
   onSteer: () => void
 }) {
   const { t } = useI18n()
@@ -74,6 +78,21 @@ export function ComposerControls({
   return (
     <div className="ml-auto flex shrink-0 items-center gap-(--composer-control-gap)">
       <DictationButton disabled={disabled} onToggle={onDictate} state={state.voice} status={voiceStatus} />
+      {onOptimize && hasComposerPayload && !busy && (
+        <Tip label="优化提问（AI 帮你把问题问得更清楚）">
+          <Button
+            aria-label="优化提问"
+            className={GHOST_ICON_BTN}
+            disabled={disabled || optimizing}
+            onClick={onOptimize}
+            size="icon"
+            type="button"
+            variant="ghost"
+          >
+            {optimizing ? <Loader2 className="animate-spin" size={16} /> : <Sparkles size={16} />}
+          </Button>
+        </Tip>
+      )}
       {canSteer && (
         <Tip label={steerLabel}>
           <Button

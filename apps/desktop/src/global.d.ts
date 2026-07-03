@@ -53,7 +53,13 @@ declare global {
       stopPreviewFileWatch: (id: string) => Promise<boolean>
       setTitleBarTheme?: (payload: HermesTitleBarTheme) => void
       setPreviewShortcutActive?: (active: boolean) => void
+      // 发起原生文件拖拽（把真实文件拖出到外部 app，如 CapCut）。一次性 send，无返回。
+      startDragFile?: (path: string) => void
       openExternal: (url: string) => Promise<void>
+      // Reveal a local file in the OS file manager (media studio「打开文件位置」).
+      revealPath?: (targetPath: string) => Promise<boolean>
+      // Open a local file with the OS default app (media studio「用默认应用打开」).
+      openPath?: (targetPath: string) => Promise<boolean>
       fetchLinkTitle: (url: string) => Promise<string>
       sanitizeWorkspaceCwd: (cwd?: null | string) => Promise<{ cwd: string; sanitized: boolean }>
       settings: {

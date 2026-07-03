@@ -38,7 +38,9 @@ const STAGE_ROOT = path.join(APP_ROOT, 'build', 'native-deps')
 // The target arch may be overridden by electron-builder via npm_config_arch
 // (e.g. `npm run dist -- --arm64`); fall back to the build host's arch.
 const TARGET_ARCH = process.env.npm_config_arch || process.arch
-const TARGET_PLATFORM = process.platform
+// Ok Agent: 交叉构建时（如在 macOS 上打 Windows 包）用 OKAGENT_TARGET_PLATFORM
+// 覆盖，确保 staged 的是目标平台的原生二进制（win32-x64）而非构建机的。
+const TARGET_PLATFORM = process.env.OKAGENT_TARGET_PLATFORM || process.platform
 
 // Modules to stage. The "from" path is the hoisted location in the workspace
 // root; "to" is the layout we want inside build/native-deps/.  The "include"

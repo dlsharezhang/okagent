@@ -278,7 +278,304 @@ export const slateTheme: DesktopTheme = {
   }
 }
 
+// Ok Agent 品牌主题——沉稳祖母绿（"Say Ok, get it done"，绿=确认/搞定）。
+// 绿度比 WorkBuddy 更沉、偏祖母绿/松石，商务感而非鲜亮 lime，避开撞色。
+const OK_GREEN = '#0E9F6E'
+const okTint = (pct: number) => `color-mix(in srgb, ${OK_GREEN} ${pct}%, #FFFFFF)`
+const okTintTransparent = (pct: number) => `color-mix(in srgb, ${OK_GREEN} ${pct}%, transparent)`
+
+export const okGreenTheme: DesktopTheme = {
+  name: 'okgreen',
+  label: 'Ok 绿',
+  description: '沉稳祖母绿——Ok Agent 品牌色（Say Ok, get it done）',
+  colors: {
+    background: '#F7FBF9',
+    foreground: '#16201B',
+    card: '#FFFFFF',
+    cardForeground: '#16201B',
+    muted: okTint(5),
+    mutedForeground: '#5C6B63',
+    popover: '#FFFFFF',
+    popoverForeground: '#16201B',
+    primary: OK_GREEN,
+    primaryForeground: '#FCFCFC',
+    secondary: okTint(7),
+    secondaryForeground: '#1F2B25',
+    accent: okTint(10),
+    accentForeground: '#1B2620',
+    border: okTintTransparent(22),
+    input: okTintTransparent(30),
+    ring: OK_GREEN,
+    midground: OK_GREEN,
+    composerRing: OK_GREEN,
+    destructive: '#C72E4D',
+    destructiveForeground: '#FFFFFF',
+    sidebarBackground: '#F1F8F4',
+    sidebarBorder: okTintTransparent(18),
+    userBubble: okTint(6),
+    userBubbleBorder: okTintTransparent(24)
+  },
+  darkColors: {
+    background: '#0E1411',
+    foreground: '#E7ECE9',
+    card: '#141B17',
+    cardForeground: '#E7ECE9',
+    muted: '#1A221D',
+    mutedForeground: '#9BB0A5',
+    popover: '#141B17',
+    popoverForeground: '#E7ECE9',
+    primary: '#34D399',
+    primaryForeground: '#08130D',
+    secondary: '#1E2722',
+    secondaryForeground: '#DDE8E2',
+    accent: '#1B4D3A',
+    accentForeground: '#E6F4EC',
+    border: '#2A382F',
+    input: '#0B120E',
+    ring: '#34D399',
+    midground: '#34D399',
+    composerRing: '#34D399',
+    destructive: '#D9685A',
+    destructiveForeground: '#FEF2F2',
+    sidebarBackground: '#0B120F',
+    sidebarBorder: '#243029',
+    userBubble: '#15201A',
+    userBubbleBorder: '#2E3F35'
+  },
+  typography: DEFAULT_TYPOGRAPHY
+}
+
+// 信赖蓝——企业稳妥的科技/可靠色。比内置 Nous/Midnight 更亮、更"日间办公"。
+const TRUST_BLUE = '#2563EB'
+const blueTint = (pct: number) => `color-mix(in srgb, ${TRUST_BLUE} ${pct}%, #FFFFFF)`
+const blueTintTransparent = (pct: number) => `color-mix(in srgb, ${TRUST_BLUE} ${pct}%, transparent)`
+
+export const trustBlueTheme: DesktopTheme = {
+  name: 'trustblue',
+  label: '信赖蓝',
+  description: '企业稳妥的信赖蓝——可靠、专业、不出错',
+  colors: {
+    background: '#F8FAFF',
+    foreground: '#0F172A',
+    card: '#FFFFFF',
+    cardForeground: '#0F172A',
+    muted: blueTint(5),
+    mutedForeground: '#5B6577',
+    popover: '#FFFFFF',
+    popoverForeground: '#0F172A',
+    primary: TRUST_BLUE,
+    primaryForeground: '#FCFCFC',
+    secondary: blueTint(7),
+    secondaryForeground: '#1E293B',
+    accent: blueTint(10),
+    accentForeground: '#1E293B',
+    border: blueTintTransparent(22),
+    input: blueTintTransparent(30),
+    ring: TRUST_BLUE,
+    midground: TRUST_BLUE,
+    composerRing: TRUST_BLUE,
+    destructive: '#C72E4D',
+    destructiveForeground: '#FFFFFF',
+    sidebarBackground: '#F1F5FF',
+    sidebarBorder: blueTintTransparent(18),
+    userBubble: blueTint(6),
+    userBubbleBorder: blueTintTransparent(24)
+  },
+  darkColors: {
+    background: '#0D1320',
+    foreground: '#E6ECF5',
+    card: '#131B2B',
+    cardForeground: '#E6ECF5',
+    muted: '#1A2435',
+    mutedForeground: '#9AA8BF',
+    popover: '#131B2B',
+    popoverForeground: '#E6ECF5',
+    primary: '#5B8DEF',
+    primaryForeground: '#091020',
+    secondary: '#1E2A3D',
+    secondaryForeground: '#DCE6F5',
+    accent: '#1E3A6B',
+    accentForeground: '#E8F0FF',
+    border: '#2A3850',
+    input: '#0A1020',
+    ring: '#5B8DEF',
+    midground: '#5B8DEF',
+    composerRing: '#5B8DEF',
+    destructive: '#D9685A',
+    destructiveForeground: '#FEF2F2',
+    sidebarBackground: '#0A1018',
+    sidebarBorder: '#243149',
+    userBubble: '#141E30',
+    userBubbleBorder: '#2C3C56'
+  },
+  typography: DEFAULT_TYPOGRAPHY
+}
+
+// 墨韵——低饱和中性 + 黛青，中式克制高级感，最贴中国企业、不撞 WorkBuddy。
+export const inkTheme: DesktopTheme = {
+  name: 'ink',
+  label: '墨韵',
+  description: '宣纸暖白与黛青——中式克制、沉稳高级',
+  colors: {
+    background: '#F5F4F1',
+    foreground: '#1A1A1A',
+    card: '#FBFAF7',
+    cardForeground: '#1A1A1A',
+    muted: '#ECEAE4',
+    mutedForeground: '#6B6862',
+    popover: '#FBFAF7',
+    popoverForeground: '#1A1A1A',
+    primary: '#3F5E5A',
+    primaryForeground: '#F7F7F4',
+    secondary: '#E8E6E0',
+    secondaryForeground: '#2A2A28',
+    accent: '#E0E4E2',
+    accentForeground: '#28302E',
+    border: 'color-mix(in srgb, #1A1A1A 12%, transparent)',
+    input: 'color-mix(in srgb, #1A1A1A 18%, transparent)',
+    ring: '#3F5E5A',
+    midground: '#3F5E5A',
+    composerRing: '#3F5E5A',
+    destructive: '#B23A2E',
+    destructiveForeground: '#FFFFFF',
+    sidebarBackground: '#EFEDE7',
+    sidebarBorder: 'color-mix(in srgb, #1A1A1A 10%, transparent)',
+    userBubble: '#ECEAE3',
+    userBubbleBorder: 'color-mix(in srgb, #1A1A1A 14%, transparent)'
+  },
+  darkColors: {
+    background: '#15161A',
+    foreground: '#E4E2DB',
+    card: '#1C1D22',
+    cardForeground: '#E4E2DB',
+    muted: '#22232A',
+    mutedForeground: '#9A9890',
+    popover: '#1C1D22',
+    popoverForeground: '#E4E2DB',
+    primary: '#6E9690',
+    primaryForeground: '#101512',
+    secondary: '#262830',
+    secondaryForeground: '#DAD8D0',
+    accent: '#2A3A37',
+    accentForeground: '#E4EFEB',
+    border: '#2E2F36',
+    input: '#101116',
+    ring: '#6E9690',
+    midground: '#6E9690',
+    composerRing: '#6E9690',
+    destructive: '#CC5B4C',
+    destructiveForeground: '#FEF2F2',
+    sidebarBackground: '#111216',
+    sidebarBorder: '#2A2B32',
+    userBubble: '#1A1B20',
+    userBubbleBorder: '#33343C'
+  },
+  typography: DEFAULT_TYPOGRAPHY
+}
+
+// 暖石——暖米/暖炭 + 赤陶橙，亲和如可靠同事。和 Ember 同暖系但更"石质/中性"。
+export const warmStoneTheme: DesktopTheme = {
+  name: 'warmstone',
+  label: '暖石',
+  description: '暖米与赤陶——温暖亲和、办公耐看',
+  colors: {
+    background: '#FAF9F7',
+    foreground: '#26211D',
+    card: '#FFFFFF',
+    cardForeground: '#26211D',
+    muted: '#F0EDE8',
+    mutedForeground: '#6E665E',
+    popover: '#FFFFFF',
+    popoverForeground: '#26211D',
+    primary: '#C2540C',
+    primaryForeground: '#FFF8F3',
+    secondary: '#EFE9E2',
+    secondaryForeground: '#332C26',
+    accent: '#F3E7DC',
+    accentForeground: '#3A2E24',
+    border: 'color-mix(in srgb, #26211D 12%, transparent)',
+    input: 'color-mix(in srgb, #26211D 18%, transparent)',
+    ring: '#C2540C',
+    midground: '#C2540C',
+    composerRing: '#C2540C',
+    destructive: '#C72E4D',
+    destructiveForeground: '#FFFFFF',
+    sidebarBackground: '#F4F1EC',
+    sidebarBorder: 'color-mix(in srgb, #26211D 10%, transparent)',
+    userBubble: '#F1EBE3',
+    userBubbleBorder: 'color-mix(in srgb, #26211D 14%, transparent)'
+  },
+  darkColors: {
+    background: '#161310',
+    foreground: '#ECE6DE',
+    card: '#1E1A16',
+    cardForeground: '#ECE6DE',
+    muted: '#26211C',
+    mutedForeground: '#A89E92',
+    popover: '#1E1A16',
+    popoverForeground: '#ECE6DE',
+    primary: '#E8843F',
+    primaryForeground: '#1A0F07',
+    secondary: '#2A241E',
+    secondaryForeground: '#E5DDD2',
+    accent: '#3E2A18',
+    accentForeground: '#F6E7D8',
+    border: '#352D25',
+    input: '#120F0C',
+    ring: '#E8843F',
+    midground: '#E8843F',
+    composerRing: '#E8843F',
+    destructive: '#D9685A',
+    destructiveForeground: '#FEF2F2',
+    sidebarBackground: '#120F0C',
+    sidebarBorder: '#2F2820',
+    userBubble: '#1C1813',
+    userBubbleBorder: '#3A322A'
+  },
+  typography: DEFAULT_TYPOGRAPHY
+}
+
+// 曜石黑——冷调纯黑、克制有光泽（用户自调试用，不设默认）。
+export const obsidianTheme: DesktopTheme = {
+  name: 'obsidian',
+  label: '曜石黑',
+  description: '深邃曜石黑——冷调纯黑、克制有光泽',
+  colors: {
+    background: '#0A0A0D',
+    foreground: '#E6E7EB',
+    card: '#101014',
+    cardForeground: '#E6E7EB',
+    muted: '#16161C',
+    mutedForeground: '#7A7B86',
+    popover: '#131318',
+    popoverForeground: '#E6E7EB',
+    primary: '#E6E7EB',
+    primaryForeground: '#0A0A0D',
+    secondary: '#1C1D24',
+    secondaryForeground: '#C6C7D0',
+    accent: '#1E1F28',
+    accentForeground: '#D2D3DC',
+    border: '#26272F',
+    input: '#26272F',
+    ring: '#6E7488',
+    midground: '#6E7488',
+    composerRing: '#6E7488',
+    destructive: '#C04A4A',
+    destructiveForeground: '#FEF2F2',
+    sidebarBackground: '#070709',
+    sidebarBorder: '#1C1D24',
+    userBubble: '#141519',
+    userBubbleBorder: '#2C2D37'
+  },
+  typography: DEFAULT_TYPOGRAPHY
+}
+
 export const BUILTIN_THEMES: Record<string, DesktopTheme> = {
+  okgreen: okGreenTheme,
+  trustblue: trustBlueTheme,
+  ink: inkTheme,
+  warmstone: warmStoneTheme,
+  obsidian: obsidianTheme,
   nous: nousTheme,
   midnight: midnightTheme,
   ember: emberTheme,
@@ -290,4 +587,4 @@ export const BUILTIN_THEMES: Record<string, DesktopTheme> = {
 export const BUILTIN_THEME_LIST = Object.values(BUILTIN_THEMES)
 
 /** Skin used when nothing is persisted or the persisted name is retired. */
-export const DEFAULT_SKIN_NAME = 'nous'
+export const DEFAULT_SKIN_NAME = 'okgreen'

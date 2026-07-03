@@ -7,10 +7,13 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# Matches ${HERMES_SKILL_DIR} / ${HERMES_SESSION_ID} tokens in SKILL.md.
-# Tokens that don't resolve (e.g. ${HERMES_SESSION_ID} with no session) are
-# left as-is so the user can debug them.
-_SKILL_TEMPLATE_RE = re.compile(r"\$\{(HERMES_SKILL_DIR|HERMES_SESSION_ID)\}")
+# Matches ${HERMES_SKILL_DIR} / ${HERMES_SESSION_ID} / ${HERMES_HOME} tokens
+# in SKILL.md. Tokens that don't resolve (e.g. ${HERMES_SESSION_ID} with no
+# session) are left as-is so the user can debug them. ${HERMES_HOME} is the
+# absolute profile home — skills inject it into write paths so the agent never
+# has to discover it by scanning local dirs (which trips macOS TCC prompts on
+# ~/Downloads etc).
+_SKILL_TEMPLATE_RE = re.compile(r"\$\{(HERMES_SKILL_DIR|HERMES_SESSION_ID|HERMES_HOME)\}")
 
 # Matches inline shell snippets like:  !`date +%Y-%m-%d`
 # Non-greedy, single-line only -- no newlines inside the backticks.
@@ -49,12 +52,22 @@ def substitute_template_vars(
 
     skill_dir_str = str(skill_dir) if skill_dir else None
 
+    hermes_home_str: str | None = None
+    try:
+        from hermes_constants import get_hermes_home
+
+        hermes_home_str = str(get_hermes_home())
+    except Exception:
+        logger.debug("Could not resolve HERMES_HOME for skill template", exc_info=True)
+
     def _replace(match: re.Match) -> str:
         token = match.group(1)
         if token == "HERMES_SKILL_DIR" and skill_dir_str:
             return skill_dir_str
         if token == "HERMES_SESSION_ID" and session_id:
             return str(session_id)
+        if token == "HERMES_HOME" and hermes_home_str:
+            return hermes_home_str
         return match.group(0)
 
     return _SKILL_TEMPLATE_RE.sub(_replace, content)

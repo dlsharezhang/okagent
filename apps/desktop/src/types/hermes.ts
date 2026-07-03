@@ -139,8 +139,35 @@ export interface MessagingPlatformInfo {
   home_channel?: MessagingHomeChannel | null
   id: string
   name: string
+  // Ok Agent: credentials come from a QR onboarding flow (e.g. personal
+  // WeChat via iLink) — the UI renders a scan card instead of env fields.
+  qr_onboarding?: boolean
   state?: null | string
   updated_at?: null | string
+}
+
+export interface WeixinOnboardingStartResponse {
+  onboarding_id: string
+  qr_url: string
+}
+
+export interface WeixinOnboardingStatusResponse {
+  account_id?: string
+  needs_restart?: boolean
+  qr_url?: string
+  status: 'confirmed' | 'refreshed' | 'scanned' | 'wait'
+  user_id?: string
+}
+
+export interface FeishuOnboardingStartResponse {
+  onboarding_id: string
+  qr_url: string
+}
+
+export interface FeishuOnboardingStatusResponse {
+  app_id?: string
+  needs_restart?: boolean
+  status: 'confirmed' | 'wait'
 }
 
 export interface MessagingPlatformsResponse {

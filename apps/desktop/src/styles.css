@@ -267,8 +267,9 @@
     --dt-destructive-foreground: #ffffff;
     --dt-sidebar-bg: var(--ui-bg-sidebar);
     --dt-sidebar-border: var(--ui-stroke-secondary);
-    --dt-user-bubble: var(--ui-chat-bubble-background);
-    --dt-user-bubble-border: var(--ui-stroke-tertiary);
+    /* 用户消息气泡：在原底色上叠一层主题主色调，翻聊天记录时一眼区分「我说的」与「AI 说的」。 */
+    --dt-user-bubble: color-mix(in srgb, var(--dt-primary) 16%, var(--ui-chat-bubble-background));
+    --dt-user-bubble-border: color-mix(in srgb, var(--dt-primary) 30%, var(--ui-stroke-tertiary));
 
     --dt-font-sans:
       'Segoe WPC', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif,

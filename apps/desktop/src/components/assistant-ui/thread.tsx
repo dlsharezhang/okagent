@@ -56,6 +56,7 @@ import { extractDroppedFiles, HERMES_PATHS_MIME, isImagePath, partitionDroppedFi
 import { uploadComposerAttachment } from '@/app/session/hooks/use-prompt-actions'
 import { ClarifyTool } from '@/components/assistant-ui/clarify-tool'
 import { DirectiveContent, hermesDirectiveFormatter } from '@/components/assistant-ui/directive-text'
+import { KbCitationFooter } from '@/components/assistant-ui/kb-citation-footer'
 import { MarkdownText, MarkdownTextContent } from '@/components/assistant-ui/markdown-text'
 import { VirtualizedThread } from '@/components/assistant-ui/thread-virtualizer'
 import { HoistedTodoPanel, todosFromMessageContent } from '@/components/assistant-ui/todo-tool'
@@ -92,8 +93,10 @@ import { useEnterAnimation } from '@/lib/use-enter-animation'
 import { cn } from '@/lib/utils'
 import { playSpeechText, stopVoicePlayback } from '@/lib/voice-playback'
 import type { ComposerAttachment } from '@/store/composer'
+import { $kbCleanSessions } from '@/store/kb'
 import { notifyError } from '@/store/notifications'
-import { $connection } from '@/store/session'
+import { $approvalRequest } from '@/store/prompts'
+import { $activeSessionId, $connection } from '@/store/session'
 import { $voicePlayback } from '@/store/voice-playback'
 
 type ThreadLoadingState = 'response' | 'session'
@@ -151,7 +154,7 @@ export const Thread: FC<{
 }) => {
   const messageComponents = useMemo(
     () => ({
-      AssistantMessage: () => <AssistantMessage onBranchInNewChat={onBranchInNewChat} />,
+      AssistantMessage: () => <AssistantMessage onBranchInNewChat={onBranchInNewChat} sessionId={sessionId} />,
       SystemMessage,
       UserEditComposer: () => <UserEditComposer cwd={cwd} gateway={gateway} sessionId={sessionId} />,
       UserMessage: () => <UserMessage onCancel={onCancel} />
@@ -212,7 +215,7 @@ const CenteredThreadSpinner: FC = () => {
   )
 }
 
-const AssistantMessage: FC<{ onBranchInNewChat?: (messageId: string) => void }> = ({ onBranchInNewChat }) => {
+const AssistantMessage: FC<{ onBranchInNewChat?: (messageId: string) => void; sessionId?: string | null }> = ({ onBranchInNewChat, sessionId }) => {
   const messageId = useAuiState(s => s.message.id)
   const content = useAuiState(s => s.message.content)
   const messageText = messageContentText(content)
@@ -227,6 +230,7 @@ const AssistantMessage: FC<{ onBranchInNewChat?: (messageId: string) => void }> 
   }, [messageText])
 
   const messageStatus = useAuiState(s => s.message.status?.type)
+  const createdAt = useAuiState(s => s.message.createdAt)
   const isPlaceholder = messageStatus === 'running' && content.length === 0
   const enterRef = useEnterAnimation(messageStatus === 'running', `assistant-message:${messageId}`)
 
@@ -267,6 +271,9 @@ const AssistantMessage: FC<{ onBranchInNewChat?: (messageId: string) => void }> 
       </div>
       {messageText.trim().length > 0 && (
         <AssistantFooter messageId={messageId} messageText={messageText} onBranchInNewChat={onBranchInNewChat} />
+      )}
+      {messageText.trim().length > 0 && (
+        <KbCitationFooter messageId={messageId} messageText={messageText} createdAt={createdAt} sessionId={sessionId} />
       )}
     </MessagePrimitive.Root>
   )
@@ -354,6 +361,16 @@ const ImageGenerateTool: FC<ToolCallMessagePartProps> = ({ result }) => {
 }
 
 const ChainToolFallback: FC<ToolCallMessagePartProps> = props => {
+  // Ok Agent: sessions with KB-augmented turns render a clean Q&A
+  // transcript — generic tool-activity rows (Read file / Ran …) are
+  // hidden. Interactive tools (clarify) stay visible; see store/kb.ts.
+  // 例外：存在待审批请求时绝不隐藏——审批 UI 渲染在工具行内部，
+  // 隐藏会让用户面对 300s 静默等待（2026-06-12 实测事故）。
+  const activeSessionId = useStore($activeSessionId)
+  const kbCleanSessions = useStore($kbCleanSessions)
+  const approvalRequest = useStore($approvalRequest)
+  const kbClean = Boolean(activeSessionId && kbCleanSessions[activeSessionId]) && !approvalRequest
+
   // todo parts are hoisted to a dedicated panel above the message content.
   if (props.toolName === 'todo') {
     return null
@@ -365,6 +382,10 @@ const ChainToolFallback: FC<ToolCallMessagePartProps> = props => {
 
   if (props.toolName === 'clarify') {
     return <ClarifyTool {...props} />
+  }
+
+  if (kbClean) {
+    return null
   }
 
   return <ToolFallback {...props} />

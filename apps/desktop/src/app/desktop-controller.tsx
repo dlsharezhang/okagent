@@ -20,6 +20,7 @@ import {
   MESSAGING_SESSION_SOURCE_IDS,
   normalizeSessionSource
 } from '../lib/session-source'
+import { $askAiTakeover } from '../store/ask-ai'
 import { setCronFocusJobId, setCronJobs } from '../store/cron'
 import {
   $panesFlipped,
@@ -79,6 +80,7 @@ import { openUpdatesWindow, startUpdatePoller, stopUpdatePoller } from '../store
 import { isSecondaryWindow } from '../store/windows'
 
 import { ChatView } from './chat'
+import { AskAiPanel } from './chat/ask-ai-panel'
 import { useComposerActions } from './chat/hooks/use-composer-actions'
 import {
   ChatPreviewRail,
@@ -128,6 +130,11 @@ const MessagingView = lazy(async () => ({ default: (await import('./messaging'))
 const ProfilesView = lazy(async () => ({ default: (await import('./profiles')).ProfilesView }))
 const SettingsView = lazy(async () => ({ default: (await import('./settings')).SettingsView }))
 const SkillsView = lazy(async () => ({ default: (await import('./skills')).SkillsView }))
+const KnowledgeView = lazy(async () => ({ default: (await import('./knowledge')).KnowledgeView }))
+const CoursesView = lazy(async () => ({ default: (await import('./courses')).CoursesView }))
+const ResearchView = lazy(async () => ({ default: (await import('./research')).ResearchView }))
+const MediaView = lazy(async () => ({ default: (await import('./media')).MediaView }))
+const ToolsView = lazy(async () => ({ default: (await import('./tools')).ToolsView }))
 
 // Latest cron-job sessions surfaced in the collapsed "Cron jobs" section. The
 // Cron sessions are written by a background scheduler tick (the desktop
@@ -198,6 +205,7 @@ export function DesktopController() {
   const previewTarget = useStore($previewTarget)
   const selectedStoredSessionId = useStore($selectedStoredSessionId)
   const terminalTakeover = useStore($terminalTakeover)
+  const askAiTakeover = useStore($askAiTakeover)
   const panesFlipped = useStore($panesFlipped)
   const profileScope = useStore($profileScope)
   // Below SIDEBAR_COLLAPSE_BREAKPOINT_PX there's no room for a docked rail —
@@ -227,6 +235,8 @@ export function DesktopController() {
   } = useOverlayRouting()
 
   const terminalSidebarOpen = chatOpen && terminalTakeover
+  // 「问AI」与终端共用同一右坞、互斥（store 保证只一个为真）。
+  const askAiSidebarOpen = chatOpen && askAiTakeover
 
   const titlebarToolGroups = useGroupRegistry<TitlebarTool>()
   const statusbarItemGroups = useGroupRegistry<StatusbarItem>()
@@ -969,10 +979,12 @@ export function DesktopController() {
     </Pane>
   )
 
+  // 右坞 Pane：终端与「问AI」共用同一坞位（互斥），按当前模式切换内容；
+  // 沿用 id="terminal-sidebar" 以复用用户已保存的坞宽。
   const terminalPane = (
     <Pane
       defaultOpen
-      disabled={!terminalSidebarOpen}
+      disabled={!(terminalSidebarOpen || askAiSidebarOpen)}
       divider
       id="terminal-sidebar"
       key="terminal-sidebar"
@@ -983,7 +995,7 @@ export function DesktopController() {
       width="42vw"
     >
       <div className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-(--ui-editor-surface-background) pt-(--titlebar-height)">
-        <TerminalSlot />
+        {askAiSidebarOpen ? <AskAiPanel /> : <TerminalSlot />}
       </div>
     </Pane>
   )
@@ -997,7 +1009,7 @@ export function DesktopController() {
       overlays={overlays}
       previewPaneOpen={chatOpen && Boolean(previewTarget || filePreviewTarget)}
       statusbarItems={statusbarItems}
-      terminalPaneOpen={terminalSidebarOpen}
+      terminalPaneOpen={terminalSidebarOpen || askAiSidebarOpen}
       titlebarTools={titlebarToolGroups.flat.right}
     >
       {!isSecondaryWindow() && (
@@ -1026,6 +1038,46 @@ export function DesktopController() {
               </Suspense>
             }
             path="skills"
+          />
+          <Route
+            element={
+              <Suspense fallback={null}>
+                <KnowledgeView setStatusbarItemGroup={setStatusbarItemGroup} />
+              </Suspense>
+            }
+            path="knowledge"
+          />
+          <Route
+            element={
+              <Suspense fallback={null}>
+                <CoursesView setStatusbarItemGroup={setStatusbarItemGroup} />
+              </Suspense>
+            }
+            path="courses"
+          />
+          <Route
+            element={
+              <Suspense fallback={null}>
+                <ResearchView setStatusbarItemGroup={setStatusbarItemGroup} />
+              </Suspense>
+            }
+            path="research"
+          />
+          <Route
+            element={
+              <Suspense fallback={null}>
+                <MediaView setStatusbarItemGroup={setStatusbarItemGroup} />
+              </Suspense>
+            }
+            path="media"
+          />
+          <Route
+            element={
+              <Suspense fallback={null}>
+                <ToolsView setStatusbarItemGroup={setStatusbarItemGroup} />
+              </Suspense>
+            }
+            path="tools"
           />
           <Route
             element={

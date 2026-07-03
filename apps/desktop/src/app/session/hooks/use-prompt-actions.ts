@@ -35,6 +35,7 @@ import {
   terminalContextBlocksFromDraft,
   updateComposerAttachment
 } from '@/store/composer'
+import { $selectedKb, markKbCleanSession, setPendingKbTurn } from '@/store/kb'
 import { clearNotifications, notify, notifyError } from '@/store/notifications'
 import { requestDesktopOnboarding } from '@/store/onboarding'
 import { $activeGatewayProfile, $newChatProfile, ensureGatewayProfile, normalizeProfileKey } from '@/store/profile'
@@ -523,6 +524,7 @@ export function usePromptActions({
       // Images use their base64 preview so the thumbnail renders inline without
       // a (remote-mode 403-prone) /api/media fetch — see optimisticAttachmentRef.
       let attachmentRefs = attachments.map(optimisticAttachmentRef).filter((r): r is string => Boolean(r))
+
       const buildContextText = (atts: ComposerAttachment[]): string => {
         const contextRefs = atts
           .map(a => a.refText)
@@ -540,6 +542,7 @@ export function usePromptActions({
       // bounce the drained send. The drain lock serializes them; the user path
       // keeps the guard so a stray Enter mid-turn can't double-submit.
       const hasSendable = Boolean(visibleText || terminalContextBlocks || attachments.length || hasImage)
+
       if (!hasSendable || (!options?.fromQueue && busyRef.current)) {
         return false
       }
@@ -652,6 +655,7 @@ export function usePromptActions({
         const syncedAttachments = await syncAttachmentsForSubmit(sessionId, attachments, {
           updateComposerAttachments: usingComposerAttachments
         })
+
         // Rewrite the optimistic message + prompt text with the synced refs so
         // the gateway receives @file: paths that resolve in its workspace.
         // (Images keep their inline base64 preview — see optimisticAttachmentRef.)
@@ -664,19 +668,37 @@ export function usePromptActions({
         // resume the stored session to re-register it, and retry once.
         let submitErr: unknown = null
 
+        // Ok Agent: ride the composer's knowledge-base selection on the
+        // submit. Stateless per-turn: the key is only present when a KB is
+        // selected; the gateway treats an absent key as "no knowledge base".
+        const knowledgeBase = $selectedKb.get()
+        const kbParams = knowledgeBase ? { knowledge_base: knowledgeBase } : {}
+
+        if (knowledgeBase) {
+          markKbCleanSession(sessionId)
+          // 引用卡片（#27）：记下本轮 {库, 问题}，由该会话答案认领后渲染来源卡片。
+          // 按 sessionId 隔离——否则多会话同时提问会串库（实测）。
+          setPendingKbTurn(sessionId, knowledgeBase, text)
+        }
+
         try {
-          await requestGateway('prompt.submit', { session_id: sessionId, text })
+          await requestGateway('prompt.submit', { session_id: sessionId, text, ...kbParams })
         } catch (firstErr) {
           if (isSessionNotFoundError(firstErr) && selectedStoredSessionIdRef.current) {
             // Re-register the session in the gateway and get a fresh live ID.
             const resumed = await requestGateway<{ session_id: string }>('session.resume', {
               session_id: selectedStoredSessionIdRef.current
             })
+
             const recoveredId = resumed?.session_id
 
             if (recoveredId) {
               activeSessionIdRef.current = recoveredId
-              await requestGateway('prompt.submit', { session_id: recoveredId, text })
+              await requestGateway('prompt.submit', {
+                session_id: recoveredId,
+                text,
+                ...kbParams
+              })
             } else {
               submitErr = firstErr
             }
@@ -1284,6 +1306,7 @@ export function usePromptActions({
           const resumed = await requestGateway<{ session_id: string }>('session.resume', {
             session_id: selectedStoredSessionIdRef.current
           })
+
           const recoveredId = resumed?.session_id
 
           if (recoveredId) {
@@ -1403,11 +1426,16 @@ export function usePromptActions({
         }
       })
 
+      if ($selectedKb.get()) {
+        markKbCleanSession(activeSessionId)
+      }
+
       try {
         await requestGateway('prompt.submit', {
           session_id: activeSessionId,
           text: userText,
-          truncate_before_user_ordinal: truncateBeforeUserOrdinal
+          truncate_before_user_ordinal: truncateBeforeUserOrdinal,
+          ...($selectedKb.get() ? { knowledge_base: $selectedKb.get() } : {})
         })
       } catch (err) {
         updateSessionState(activeSessionId, state => ({
@@ -1463,8 +1491,13 @@ export function usePromptActions({
         requestGateway('prompt.submit', {
           session_id: sessionId,
           text,
-          ...(truncateOrdinal !== undefined && { truncate_before_user_ordinal: truncateOrdinal })
+          ...(truncateOrdinal !== undefined && { truncate_before_user_ordinal: truncateOrdinal }),
+          ...($selectedKb.get() ? { knowledge_base: $selectedKb.get() } : {})
         })
+
+      if ($selectedKb.get()) {
+        markKbCleanSession(sessionId)
+      }
 
       const isStaleTargetError = (err: unknown) =>
         /no longer in session history|not in session history/i.test(err instanceof Error ? err.message : String(err))

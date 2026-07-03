@@ -234,18 +234,29 @@ if (INSTALL_STAMP) {
 function resolveHermesHome() {
   if (process.env.HERMES_HOME) return path.resolve(process.env.HERMES_HOME)
   if (USER_DATA_OVERRIDE) return path.join(path.resolve(USER_DATA_OVERRIDE), 'hermes-home')
+  // Ok Agent: 产品专属数据目录，与机器上既有的 Hermes 安装（~/.hermes）
+  // 完全隔离——绝不读写用户原有 Hermes 的数据。
   if (IS_WINDOWS && process.env.LOCALAPPDATA) {
-    const localappdata = path.join(process.env.LOCALAPPDATA, 'hermes')
-    const legacy = path.join(app.getPath('home'), '.hermes')
-    // Migrate transparently to LOCALAPPDATA, but honour an existing legacy
-    // ~/.hermes setup (no LOCALAPPDATA install yet) so users don't lose state.
-    if (!directoryExists(localappdata) && directoryExists(legacy)) return legacy
-    return localappdata
+    return path.join(process.env.LOCALAPPDATA, 'okagent')
   }
-  return path.join(app.getPath('home'), '.hermes')
+  return path.join(app.getPath('home'), '.okagent')
 }
 
 const HERMES_HOME = resolveHermesHome()
+
+// Ok Agent: 打包版自带后端源码 bundle 与安装脚本（extraResources）。
+// 存在时注入环境变量：bootstrap-runner 用内置安装脚本，install.sh 的
+// repository 阶段从本地 bundle 克隆，替代上游 GitHub 下载。
+if (app.isPackaged) {
+  const bundledRepo = path.join(process.resourcesPath, 'okagent-backend.bundle')
+  // Windows 首启走 install.ps1，其余平台走 install.sh。
+  const bundledInstall = path.join(
+    process.resourcesPath,
+    IS_WINDOWS ? 'okagent-install.ps1' : 'okagent-install.sh'
+  )
+  if (fileExists(bundledRepo)) process.env.OKAGENT_BUNDLED_REPO = bundledRepo
+  if (fileExists(bundledInstall)) process.env.OKAGENT_BUNDLED_INSTALL_SCRIPT = bundledInstall
+}
 // ACTIVE_HERMES_ROOT — the canonical mutable Hermes install. Same path
 // install.ps1 / install.sh use, so a desktop-only user and a CLI-only user end
 // up with identical layouts and can share one install.
@@ -313,7 +324,7 @@ const BOOT_FAKE_STEP_MS = (() => {
   if (!Number.isFinite(raw) || raw <= 0) return 650
   return Math.max(120, raw)
 })()
-const APP_NAME = 'Hermes'
+const APP_NAME = 'Ok Agent'
 const TITLEBAR_HEIGHT = 34
 const MACOS_TRAFFIC_LIGHTS_HEIGHT = 14
 const WINDOW_BUTTON_POSITION = {
@@ -328,7 +339,16 @@ const WINDOW_BUTTON_POSITION = {
 // position via getWindowButtonPosition(), so this width is non-zero only on
 // non-macOS platforms.
 const NATIVE_OVERLAY_BUTTON_WIDTH = 144
+// Runtime dock/window icon candidates, brand source first. `assets/icon.png`
+// is the single brand mark electron-builder also turns into the bundle
+// icns/ico, so the live dock icon can never drift from the installer icon.
+// The apple-touch-icon.png fallbacks cover dev runs from the renderer tree.
+// NOTE: these are loaded via nativeImage.createFromBuffer (see getAppIcon),
+// not handed to native APIs as paths — so candidates inside the asar work
+// without being unpacked.
 const APP_ICON_PATHS = [
+  path.join(APP_ROOT, 'assets', 'icon.png'),
+  path.join(unpackedPathFor(APP_ROOT), 'assets', 'icon.png'),
   path.join(APP_ROOT, 'public', 'apple-touch-icon.png'),
   path.join(APP_ROOT, 'dist', 'apple-touch-icon.png'),
   path.join(unpackedPathFor(APP_ROOT), 'dist', 'apple-touch-icon.png')
@@ -475,7 +495,7 @@ app.setName(APP_NAME)
 app.setAboutPanelOptions({
   applicationName: APP_NAME,
   applicationVersion: resolveHermesVersion(),
-  copyright: 'Copyright © 2026 Nous Research'
+  copyright: 'Ok Agent · 基于 Nous Research Hermes（MIT 许可）'
 })
 
 // Custom scheme for streaming local media (video/audio) into the renderer.
@@ -2022,6 +2042,20 @@ function isPackagedInstallPath(dir) {
   })
 }
 
+// Ok Agent 沙箱：纯对话 / 无显式工作区的会话，默认 cwd 用 HERMES_HOME 下的隔离 workspace
+// 而非家目录。家目录 cwd 会让 search_files 等文件工具（path 默认 '.'＝cwd）从家目录递归遍历，
+// 撞 ~/Downloads、~/Documents、~/Desktop 等 macOS TCC 受保护目录、弹系统权限框且慢。
+// 要让 agent 访问某真实目录，用户在「设置→默认项目目录」显式放开（候选链第一位，优先级最高）。
+function resolveDefaultWorkspace() {
+  try {
+    const ws = path.join(HERMES_HOME, 'workspace')
+    fs.mkdirSync(ws, { recursive: true })
+    return ws
+  } catch {
+    return app.getPath('home')
+  }
+}
+
 function resolveHermesCwd() {
   // In a packaged build, `process.cwd()` resolves to the install root (e.g.
   // `…/win-unpacked` on Windows or `/Applications/Hermes.app/Contents/...`
@@ -2029,14 +2063,16 @@ function resolveHermesCwd() {
   // and bewilder users when "where did my files go?" is the install dir.
   // The user-configurable default project directory wins over everything,
   // followed by env hints (only honored when packaged if they point at a
-  // real directory), then the home dir.
+  // real directory), then the isolated workspace (NOT home — a home cwd makes
+  // file tools traverse ~/Downloads etc and trip macOS TCC prompts; see
+  // resolveDefaultWorkspace).
   const candidates = [
     readDefaultProjectDir(),
     process.env.HERMES_DESKTOP_CWD,
     IS_PACKAGED ? null : process.env.INIT_CWD,
     IS_PACKAGED ? null : process.cwd(),
     !IS_PACKAGED ? SOURCE_REPO_ROOT : null,
-    app.getPath('home')
+    resolveDefaultWorkspace()
   ]
 
   for (const candidate of candidates) {
@@ -2050,7 +2086,7 @@ function resolveHermesCwd() {
     if (directoryExists(resolved)) return resolved
   }
 
-  return app.getPath('home')
+  return resolveDefaultWorkspace()
 }
 
 function sanitizeWorkspaceCwd(cwd) {
@@ -2290,7 +2326,91 @@ function resolveHermesBackend(dashboardArgs) {
   }
 }
 
+// Ok Agent: 启动时把已装后端源码同步到本 .app 自带 bundle 的版本。
+//
+// 背景（实测踩坑，见 ok-agent docs 打包分发 B4）：后端 Python 跑
+// ~/.okagent/hermes-agent，首启时从 .app 内 okagent-backend.bundle git clone。
+// 重装 app **不会**刷新已存在的后端源码（bootstrap 见数据目录已存在即跳过克隆），
+// 于是前端是新的、后端 Python 停在旧 commit——新增的 kb.* RPC 会报
+// "unknown method"。这里在 spawn 网关前比对已装后端 HEAD 与 bundle 目标 commit
+// （install-stamp，与前端同一次 build 产出），落后就从 bundle fetch + reset --hard。
+// bundle 每次 build 由 stage-backend-source.cjs 重生成，恒为最新。
+//
+// 安全边界：venv（.gitignore 外的目录，reset 不动）、KB 数据（在 HERMES_HOME，
+// 与 repo 分离）均不受影响。全程 try/catch——任何失败只记日志并沿用现有后端，
+// 绝不阻断启动（最坏退化为"不更新"，即旧行为）。仅打包态、仅 ACTIVE_HERMES_ROOT
+// 本地安装、每进程至多一次。
+let _bundledBackendSyncDone = false
+async function maybeSyncBundledBackend(backend) {
+  if (_bundledBackendSyncDone) return
+  if (!app.isPackaged) return
+  if (!backend || backend.root !== ACTIVE_HERMES_ROOT) return
+
+  const target = INSTALL_STAMP && INSTALL_STAMP.commit
+  const bundle = process.env.OKAGENT_BUNDLED_REPO
+  if (!target || !bundle || !fileExists(bundle)) return
+  if (!directoryExists(path.join(ACTIVE_HERMES_ROOT, '.git'))) return
+
+  _bundledBackendSyncDone = true
+  const git = resolveGitBinary()
+  const runSync = (args, opts = {}) =>
+    execFileSync(git, ['-C', ACTIVE_HERMES_ROOT, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      ...opts
+    })
+
+  try {
+    const head = runSync(['rev-parse', 'HEAD']).trim()
+    if (head === target || head.startsWith(target) || target.startsWith(head)) {
+      return // 已是目标版本
+    }
+
+    rememberLog(
+      `[backend-sync] installed backend ${head.slice(0, 12)} != bundle ${target.slice(0, 12)}; updating from ${path.basename(bundle)}`
+    )
+    const branch = INSTALL_STAMP.branch || 'HEAD'
+    runSync(['fetch', bundle, branch])
+
+    // 依赖是否变化（pyproject/uv.lock）——变了才需要重装依赖
+    let depsChanged = false
+    try {
+      depsChanged =
+        runSync(['diff', '--name-only', head, 'FETCH_HEAD', '--', 'pyproject.toml', 'uv.lock']).trim().length > 0
+    } catch {
+      // diff 失败不致命，按"未变"处理（最坏少装依赖，下面会记日志）
+    }
+
+    runSync(['reset', '--hard', 'FETCH_HEAD'])
+    const after = runSync(['rev-parse', 'HEAD']).trim()
+    rememberLog(`[backend-sync] backend updated ${head.slice(0, 12)} -> ${after.slice(0, 12)}`)
+
+    if (depsChanged) {
+      const venvPython = getVenvPython(VENV_ROOT)
+      if (fileExists(venvPython)) {
+        rememberLog('[backend-sync] dependencies changed; running pip install -e .[all]')
+        try {
+          execFileSync(venvPython, ['-m', 'pip', 'install', '-e', '.[all]'], {
+            cwd: ACTIVE_HERMES_ROOT,
+            stdio: ['ignore', 'pipe', 'pipe']
+          })
+          rememberLog('[backend-sync] dependency install complete')
+        } catch (e) {
+          rememberLog(
+            `[backend-sync] dependency install FAILED (${e && e.message}); source updated but new deps may be missing — a reinstall may be needed`
+          )
+        }
+      }
+    }
+  } catch (e) {
+    rememberLog(`[backend-sync] skipped/failed (${e && e.message ? e.message : e}); keeping current backend`)
+  }
+}
+
 async function ensureRuntime(backend) {
+  await maybeSyncBundledBackend(backend)
+
   if (!backend.bootstrap) {
     await advanceBootProgress('runtime.external', `Using ${backend.label}`, 32)
     return backend
@@ -3182,8 +3302,22 @@ function registerPowerResumeListeners() {
   }
 }
 
-function getAppIconPath() {
-  return APP_ICON_PATHS.find(fileExists)
+// Returns a NativeImage (not a path): dock.setIcon and BrowserWindow `icon`
+// both accept one, and createFromBuffer reads through the asar where a raw
+// path handed to a native API would not. Skips empty/undecodable candidates
+// so a stale or corrupt file can never blank the dock or override the
+// correct bundle icon with the wrong brand.
+function getAppIcon() {
+  for (const candidate of APP_ICON_PATHS) {
+    if (!fileExists(candidate)) continue
+    try {
+      const image = nativeImage.createFromBuffer(fs.readFileSync(candidate))
+      if (!image.isEmpty()) return image
+    } catch {
+      // Unreadable/undecodable candidate — fall through to the next one.
+    }
+  }
+  return null
 }
 
 function sendOpenUpdatesRequested() {
@@ -3211,14 +3345,14 @@ function sendWindowStateChanged(nextIsFullscreen) {
 function buildApplicationMenu() {
   const template = []
   const checkForUpdatesItem = {
-    label: 'Check for Updates…',
+    label: '检查更新…',
     click: () => sendOpenUpdatesRequested()
   }
   if (IS_MAC) {
     template.push({
       label: APP_NAME,
       submenu: [
-        { label: `About ${APP_NAME}`, click: () => showAboutPanelFresh() },
+        { label: `关于 ${APP_NAME}`, click: () => showAboutPanelFresh() },
         checkForUpdatesItem,
         { type: 'separator' },
         { role: 'services' },
@@ -3233,7 +3367,7 @@ function buildApplicationMenu() {
   }
 
   template.push({
-    label: 'File',
+    label: '文件',
     submenu: [
       IS_MAC
         ? {
@@ -3245,13 +3379,13 @@ function buildApplicationMenu() {
                 mainWindow?.close()
               }
             },
-            label: 'Close'
+            label: '关闭'
           }
         : { role: 'quit' }
     ]
   })
   template.push({
-    label: 'Edit',
+    label: '编辑',
     submenu: [
       { role: 'undo' },
       { role: 'redo' },
@@ -3264,21 +3398,21 @@ function buildApplicationMenu() {
     ]
   })
   template.push({
-    label: 'View',
+    label: '显示',
     submenu: [
       { role: 'reload' },
       { role: 'forceReload' },
       { role: 'toggleDevTools' },
       { type: 'separator' },
       {
-        label: 'Actual Size',
+        label: '实际大小',
         accelerator: 'CommandOrControl+0',
         click: () => {
           setAndPersistZoomLevel(mainWindow, 0)
         }
       },
       {
-        label: 'Zoom In',
+        label: '放大',
         accelerator: 'CommandOrControl+Plus',
         click: () => {
           if (mainWindow && !mainWindow.isDestroyed()) {
@@ -3287,7 +3421,7 @@ function buildApplicationMenu() {
         }
       },
       {
-        label: 'Zoom Out',
+        label: '缩小',
         accelerator: 'CommandOrControl+-',
         click: () => {
           if (mainWindow && !mainWindow.isDestroyed()) {
@@ -3300,13 +3434,13 @@ function buildApplicationMenu() {
     ]
   })
   template.push({
-    label: 'Window',
+    label: '窗口',
     submenu: IS_MAC
       ? [{ role: 'minimize' }, { role: 'zoom' }, { role: 'front' }]
       : [{ role: 'minimize' }, { role: 'close' }]
   })
   template.push({
-    label: 'Help',
+    label: '帮助',
     role: 'help',
     submenu: [checkForUpdatesItem]
   })
@@ -3424,7 +3558,7 @@ function installContextMenu(window) {
     if (hasImage) {
       template.push(
         {
-          label: 'Open Image',
+          label: '打开图片',
           click: () => {
             if (params.srcURL && !params.srcURL.startsWith('data:')) {
               openExternalUrl(params.srcURL)
@@ -3433,17 +3567,17 @@ function installContextMenu(window) {
           enabled: !params.srcURL.startsWith('data:')
         },
         {
-          label: 'Copy Image',
+          label: '拷贝图片',
           click: () => {
             void copyImageFromUrl(params.srcURL).catch(error => rememberLog(`Copy image failed: ${error.message}`))
           }
         },
         {
-          label: 'Copy Image Address',
+          label: '拷贝图片地址',
           click: () => clipboard.writeText(params.srcURL)
         },
         {
-          label: 'Save Image As...',
+          label: '图片存储为…',
           click: () => {
             void saveImageFromUrl(params.srcURL).catch(error => rememberLog(`Save image failed: ${error.message}`))
           }
@@ -3455,11 +3589,11 @@ function installContextMenu(window) {
       if (template.length) template.push({ type: 'separator' })
       template.push(
         {
-          label: 'Open Link',
+          label: '打开链接',
           click: () => openExternalUrl(params.linkURL)
         },
         {
-          label: 'Copy Link',
+          label: '拷贝链接',
           click: () => clipboard.writeText(params.linkURL)
         }
       )
@@ -3482,7 +3616,7 @@ function installContextMenu(window) {
 
       template.push({ type: 'separator' })
       template.push({
-        label: 'Add to dictionary',
+        label: '添加到词典',
         click: () => window.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord)
       })
     }
@@ -4898,13 +5032,13 @@ function focusWindow(win) {
 // Open (or focus) a standalone window for a single chat session.
 function createSessionWindow(sessionId) {
   return sessionWindows.openOrFocus(sessionId, () => {
-    const icon = getAppIconPath()
+    const icon = getAppIcon()
     const win = new BrowserWindow({
       width: 480,
       height: 800,
       minWidth: 420,
       minHeight: 620,
-      title: 'Hermes',
+      title: 'Ok Agent',
       titleBarStyle: 'hidden',
       titleBarOverlay: getTitleBarOverlayOptions(),
       trafficLightPosition: IS_MAC ? WINDOW_BUTTON_POSITION : undefined,
@@ -4944,13 +5078,13 @@ function createSessionWindow(sessionId) {
 }
 
 function createWindow() {
-  const icon = getAppIconPath()
+  const icon = getAppIcon()
   mainWindow = new BrowserWindow({
     width: 1220,
     height: 800,
     minWidth: 400,
     minHeight: 620,
-    title: 'Hermes',
+    title: 'Ok Agent',
     // Frameless title bar on every platform so the renderer can paint the
     // "hide sidebar" button (and other left-side titlebar tools) flush with
     // the top edge — matching the macOS layout where the traffic lights sit
@@ -5411,7 +5545,7 @@ ipcMain.handle('hermes:api', async (_event, request) => {
 ipcMain.handle('hermes:notify', (_event, payload) => {
   if (!Notification.isSupported()) return false
   new Notification({
-    title: payload?.title || 'Hermes',
+    title: payload?.title || 'Ok Agent',
     body: payload?.body || '',
     silent: Boolean(payload?.silent)
   }).show()
@@ -5510,6 +5644,35 @@ ipcMain.handle('hermes:watchPreviewFile', (_event, url) => watchPreviewFile(Stri
 
 ipcMain.handle('hermes:stopPreviewFileWatch', (_event, id) => stopPreviewFileWatch(String(id || '')))
 
+// 原生文件拖拽：把素材区的真实文件（视频/图片）拖出到外部 app（如 CapCut）。
+// 渲染层 dragstart 里 preventDefault + 发来真实路径；这里用 webContents.startDrag 接管成原生拖拽。
+const _DRAG_FALLBACK_ICON =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+ipcMain.on('hermes:startDrag', (event, filePath) => {
+  if (typeof filePath !== 'string' || !filePath) {
+    return
+  }
+  try {
+    // 拖拽图标：图片素材用自身缩略图；视频等用系统文件图标兜底（Electron 要求 icon 非空，否则抛错）。
+    let icon = nativeImage.createFromPath(filePath)
+    if (icon && !icon.isEmpty()) {
+      icon = icon.resize({ width: 72 })
+    } else {
+      try {
+        icon = nativeImage.createFromNamedImage('NSImageNameMultipleDocuments')
+      } catch {
+        icon = nativeImage.createFromDataURL(_DRAG_FALLBACK_ICON)
+      }
+    }
+    if (!icon || icon.isEmpty()) {
+      icon = nativeImage.createFromDataURL(_DRAG_FALLBACK_ICON)
+    }
+    event.sender.startDrag({ file: filePath, icon })
+  } catch (error) {
+    rememberLog(`[drag] startDrag failed: ${(error && error.message) || error}`)
+  }
+})
+
 ipcMain.on('hermes:titlebar-theme', (_event, payload) => {
   if (!payload || !isHexColor(payload.background) || !isHexColor(payload.foreground)) {
     return
@@ -5583,6 +5746,50 @@ ipcMain.handle('hermes:logs:reveal', async () => {
   } catch (error) {
     return { ok: false, path: DESKTOP_LOG_PATH, error: error.message }
   }
+})
+
+// Reveal an arbitrary local file in the OS file manager (Finder/Explorer).
+// Used by the media studio「打开文件位置」affordance; the renderer resolves the
+// asset's absolute path via media.asset.path first.
+ipcMain.handle('hermes:revealPath', (_event, targetPath) => {
+  const p = String(targetPath || '').trim()
+
+  if (!p || !fileExists(p)) {
+    rememberLog(`[reveal] path missing: ${p}`)
+    return false
+  }
+
+  try {
+    shell.showItemInFolder(p)
+    return true
+  } catch (error) {
+    rememberLog(`[reveal] showItemInFolder failed: ${error.message}`)
+    return false
+  }
+})
+
+// Open a local file with the OS default application (media studio「用默认应用打开」).
+ipcMain.handle('hermes:openPath', async (_event, targetPath) => {
+  const p = String(targetPath || '').trim()
+
+  if (!p || !fileExists(p)) {
+    rememberLog(`[openPath] path missing: ${p}`)
+    return false
+  }
+
+  const error = await shell.openPath(p)
+
+  if (error) {
+    rememberLog(`[openPath] failed: ${error}; revealing instead`)
+
+    try {
+      shell.showItemInFolder(p)
+    } catch (revealError) {
+      rememberLog(`[openPath] reveal fallback failed: ${revealError.message}`)
+    }
+  }
+
+  return !error
 })
 
 ipcMain.handle('hermes:logs:recent', async () => ({ path: DESKTOP_LOG_PATH, lines: hermesLog.slice(-200) }))
@@ -5976,7 +6183,7 @@ function showAboutPanelFresh() {
   app.setAboutPanelOptions({
     applicationName: APP_NAME,
     applicationVersion: resolveHermesVersion(),
-    copyright: 'Copyright © 2026 Nous Research'
+    copyright: 'Ok Agent · 基于 Nous Research Hermes（MIT 许可）'
   })
   app.showAboutPanel()
 }
